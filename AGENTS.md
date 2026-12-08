@@ -123,6 +123,10 @@ Identical files bearing the same event identity can recover a failed tracker
 save. Different files or colliding event identities must report invoice_conflict.
 Keep failed jobs pending and expose configuration/save errors in invoice_errors;
 do not turn them into calendar-validation comments or silently reset history.
+For invoice results, lead with each created/recovered file path in `Invoices`
+and the remaining valid pending-job count. Keep routine success responses to
+those results; omit delivery-status disclaimers unless asked about delivery.
+Always surface errors, validation warnings, and transition notifications.
 
 ## Validation and Git
 

@@ -275,6 +275,21 @@ unprocessed, and return a nonzero, partial result. Invalid job descriptions stay
 unqueued with validation comments; those alone do not make a read partial.
 Invoices are never sent or uploaded.
 
+For a routine successful invoice run, the expected agent response identifies
+the local file and remaining work, for example:
+
+```text
+Created: Invoices\BU_EXAMPLE-001_12082026.docx
+Remaining valid pending jobs: 0
+```
+
+Actual paths come from the helper. Recovered files are labeled `Recovered:`;
+multiple invoices include the total count and every created/recovered path.
+Zero invoices are reported explicitly. Errors, validation warnings, and
+transition notifications are always included when present. Routine success
+responses omit delivery-status disclaimers; read details are included for
+read-only runs or when requested.
+
 Existing invoices are never overwritten. An identical saved invoice with the
 same event identity can recover a failed tracker save without duplicating work.
 A different file or another event using the same filename returns
