@@ -10,6 +10,10 @@ invoices/messages, or installs a schedule.
 For command-by-command examples with and without AI, see
 [the technical command guide](TECHNICAL_README.md).
 
+## Usage
+
+> /read-google-calendar Read my calendar from 2026-12-01 through 2026-12-08 and create invoices for all valid pending jobs
+
 ## What to install
 
 The helper is designed for **Windows and macOS**, including Apple Silicon and
@@ -138,8 +142,8 @@ The skill now creates invoices for valid pending jobs by default. To inspect
 without invoicing, explicitly say "read only; do not create invoices." The
 direct Python `read` command requires `--create-invoices` to enable invoicing.
 
-Other agents can follow `AGENTS.md` and execute the helper directly. `CLAUDE.md`
-points to `AGENTS.md`. Agents without compatible skill discovery can read
+Other agents can follow `AGENTS.md` and execute the helper directly.
+Agents without compatible skill discovery can read
 `.github/skills/read-google-calendar/SKILL.md` explicitly.
 
 ## Read examples
