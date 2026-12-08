@@ -129,8 +129,9 @@ do not turn them into calendar-validation comments or silently reset history.
 Run offline tests after code or skill command changes. Use synthetic fixtures.
 Check both MCP configurations when changing public documentation endpoints.
 Check Git diffs for personal data and secrets before any commit.
-Use a topic branch for changes once an initial baseline exists.
-Do not commit, create a GitHub remote, or push without a user request.
+Work directly on `main`; commit and push completed changes to `origin/main`.
+Never force-push or rewrite published history. Do not create a GitHub remote
+without a user request.
 
 ## Boundaries
 
