@@ -1,0 +1,14 @@
+[project]
+name = "calendar-workspace"
+version = "0.1.0"
+description = "Independent, read-only calendar ICS tools and coding-agent skills."
+requires-python = ">=3.11"
+dependencies = [
+    "icalendar>=7.3.2",
+    "recurring-ical-events>=3.8.2",
+    "tzdata>=2026.6",
+]
+
+[tool.uv]
+package = false
+
