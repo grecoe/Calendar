@@ -13,6 +13,7 @@ token*.json
 *.key
 private/
 output/
-CalDownloads/
+CalendarData/
+Invoices/
 Data/
 *.ics

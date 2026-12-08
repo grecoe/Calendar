@@ -15,11 +15,15 @@ from Scripts import calendar_reader as reader
 from Scripts import job_details
 
 
-VALID_JOB_DESCRIPTION = "JobId: TEST-JOB-1\nJobCode: TEST-1\nJobType: remote\nHours: 2.5\nDescription: Synthetic work"
+VALID_JOB_DESCRIPTION = (
+    "JobId: TEST-JOB-1\nJobCode: TEST-1\nJobType: remote\nHours: 2.5\n"
+    "Location: Example Office\nDescription: Synthetic work"
+)
 VALID_JOB_FIELDS = {
     "job_id": "TEST-JOB-1",
     "job_code": "TEST-1",
     "job_type": "remote",
+    "location": "Example Office",
     "hours": 2.5,
     "mileage": None,
     "job_description": "Synthetic work",
@@ -50,11 +54,30 @@ class JobDetailsTests(unittest.TestCase):
     def test_remote_requires_no_mileage_and_preserves_multiline_description(self):
         result = job_details.parse_job_details(
             "jobid: TEST-JOB-1\r\njobcode: TEST-1\r\nJOBTYPE: REMOTE\r\nHOURS: 2.5\r\n"
+            "Location: Example Office\r\n"
             "Description: Synthetic work\r\nSecond line."
         )
         self.assertEqual(result, {
             **VALID_JOB_FIELDS, "job_description": "Synthetic work\nSecond line.",
         })
+
+    def test_location_is_required_for_both_types_and_accepts_multiline_addresses(self):
+        for job_type in ("remote", "onsite"):
+            for value in (None, " \t", "Example Office\n123 Example Road\nSampletown"):
+                with self.subTest(job_type=job_type, value=value):
+                    description = VALID_JOB_DESCRIPTION.replace("remote", job_type)
+                    description = description.replace("Location: Example Office\n", "")
+                    if value is not None:
+                        description = description.replace("Description:", f"Location: {value}\nDescription:")
+                    result = job_details.parse_job_details(description + "\nMileage: 0")
+                    if value is not None and value.strip():
+                        self.assertEqual(result["location"], value)
+                        self.assertEqual(result["job_description"], "Synthetic work")
+                        self.assertEqual(result["comments"], "")
+                    else:
+                        self.assertIsNone(result["location"])
+                        self.assertIn("Location is required", result["comments"])
+                        self.assertFalse(job_details.is_valid_billable_job({**result, "is_billable": True}))
 
     def test_job_id_is_required_and_preserves_string_values(self):
         for value in (None, "", " \t", " JOB-001 ", "000123"):
@@ -156,6 +179,7 @@ class JobDetailsTests(unittest.TestCase):
             '<div><b>JobCode:</b> TEST-1</div><div>JobType: onsite<br>'
             'Hours: 2.5<br>Mileage: 12.5</div>'
             '<p>Description: Install &amp; configure equipment.</p>'
+            '<div>Location: Example Office</div>'
             '<div><b>JobId:</b> TEST-JOB-1</div>'
             '<script>JobCode: hidden</script>'
         )
@@ -167,6 +191,7 @@ class JobDetailsTests(unittest.TestCase):
     def test_duplicate_labels_are_not_silently_overwritten(self):
         for line, label in (
             ("JobId: SECOND", "JobId"), ("JobCode: SECOND", "JobCode"), ("Hours: 5", "Hours"),
+            ("Location: SECOND", "Location"),
         ):
             with self.subTest(label=label):
                 result = job_details.parse_job_details(VALID_JOB_DESCRIPTION + "\n" + line)
@@ -231,7 +256,7 @@ class WorkspaceTests(unittest.TestCase):
         self.addCleanup(self.stack.close)
         self.stack.enter_context(patch.object(reader, "ROOT", self.root))
         self.source = self.root / "Data" / "export.ics"
-        self.tracker = self.root / "CalDownloads" / "events.json"
+        self.tracker = self.root / "CalendarData" / "events.json"
 
     def write_calendar(self, *events, name="Synthetic calendar", zone="UTC"):
         lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Calendar workspace tests//EN"]
@@ -500,7 +525,7 @@ class TrackerTests(WorkspaceTests):
         self.assertEqual(Path(result["tracker_file"]), self.tracker)
         self.assertEqual(result["pending_job_count"], 1)
         self.assertEqual(self.saved()["events"][0]["job_id"], "TEST-JOB-1")
-        self.assertFalse((self.root / "Scripts" / "CalDownloads").exists())
+        self.assertFalse((self.root / "Scripts" / "CalendarData").exists())
 
     def test_cli_creates_tracker_with_job_fields_and_unprocessed_state(self):
         self.write_calendar(event_block())
@@ -519,7 +544,6 @@ class TrackerTests(WorkspaceTests):
         self.assertIsNone(record["invoice_file"])
         self.assertEqual(record["first_seen_at"], record["last_seen_at"])
         self.assertNotIn("description", record)
-        self.assertNotIn("location", record)
         for key, value in VALID_JOB_FIELDS.items():
             self.assertEqual(record[key], value)
         self.assertEqual({path.name for path in self.tracker.parent.iterdir()}, {"events.json", ".events.lock"})

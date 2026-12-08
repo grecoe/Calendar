@@ -53,7 +53,7 @@ The helper never guesses which file is newest.
 
 The Python helpers live under `Scripts`. Run them as modules from the workspace
 root, not from inside `Scripts`; this invocation works on Windows and macOS.
-`Data`, `CalDownloads`, `Templates`, and `clients.json` stay at the root.
+`Data`, `CalendarData`, `Invoices`, `Templates`, and `clients.json` stay at the root.
 
 Every example below assumes you are in the workspace root. Commands containing
 `Data\calendar.ics` or `Data/calendar.ics` are examples: replace that argument
@@ -80,6 +80,9 @@ JobCode: BU
 JobType: onsite
 Hours: 2.5
 Mileage: 12.5
+Location: Example Office
+123 Example Avenue
+Sampletown, MA 00000
 Description: Install and configure equipment.
 ```
 
@@ -90,6 +93,7 @@ JobId: BU-2026-002
 JobCode: BU
 JobType: remote
 Hours: 1.5
+Location: Remote
 Description: Provide remote setup assistance.
 ```
 
@@ -98,6 +102,7 @@ Description: Provide remote setup assistance.
 | `JobId:` | Nonempty string identifying the job; stored as `job_id` |
 | `JobCode:` | Nonempty employer code, such as `BU` or `MCDHH` |
 | `JobType:` | `remote` or `onsite`, ignoring case |
+| `Location:` | Required nonempty string for both job types; can contain multiple address lines |
 | `Hours:` | Finite, nonnegative number; zero and decimals are accepted |
 | `Mileage:` | Finite, nonnegative number for onsite jobs; optional and ignored for remote jobs |
 | `Description:` | Nonempty job summary; can continue across multiple lines until the next recognized label |
@@ -109,16 +114,21 @@ whitespace-only strings and duplicate labels are invalid. Negative numbers,
 `Description:` is a label inside the description box, not a separate Google
 Calendar field.
 
+`Location:` also belongs inside the description box, not Google's built-in
+Location field. Its address lines continue until another recognized label.
+For a remote job, enter a meaningful value such as `Remote`.
+
 `JobId` is your own job reference, separate from the employer's `JobCode` and
 the calendar's UID/recurring-occurrence identity. It stays a string, including
 leading zeros, and does not replace the event's stable tracking identity.
-The reader does not yet look up client codes or rates in `clients.json`.
+With invoicing enabled, JobCode must exactly match an entry in `clients.json`.
+Its JobName, rates, mileage allowance, and Template determine the invoice.
 
 A title marker alone is not enough. For example, `JobId:` without a value
 produces a `JobId` error in the record's `comments` in
-`CalDownloads/events.json` and keeps it out of `pending_jobs`. Correct the
+`CalendarData/events.json` and keeps it out of `pending_jobs`. Correct the
 event, export again, and rerun to clear resolved errors. Existing unprocessed
-records missing `job_id` are rechecked before queuing, even outside the current
+records missing `job_id` or `location` are rechecked before queuing, even outside the current
 date range; completed records remain unchanged. Unmarked events are still
 tracked and rechecked so they can become billable later.
 
@@ -173,6 +183,22 @@ workspace tracks only one calendar.
 uv run --locked --offline python -m Scripts.calendar_reader read --start 2026-12-01 --end 2026-12-07 --time-zone "America/New_York"
 ```
 
+### Read and create invoices
+
+The commands above update the tracker but do not generate invoices. Add the
+explicit flag to create DOCX files and complete successfully invoiced jobs:
+
+```text
+uv run --locked --offline python -m Scripts.calendar_reader read --start 2026-12-01 --end 2026-12-07 --create-invoices
+```
+
+Files go to private, Git-ignored `Invoices/[JobCode]_[JobId]_[MMDDYYYY].docx`.
+For example, `JobCode: BU`, `JobId: REF-001`, and an event on December 8, 2026
+produce `Invoices/BU_REF-001_12082026.docx`. The date is the event date in the
+calendar's time zone, independent of `--time-zone` used for filtering.
+This processes every valid pending job, including jobs outside the discovery
+range that were cached on earlier runs. It does not send invoices.
+
 ### Command reference
 
 ```text
@@ -188,6 +214,7 @@ uv run --locked --offline python -m Scripts.calendar_reader read --help
 | `--time-zone IANA_ZONE` | Override the filtering time zone; default is the export's zone, or UTC |
 | `--calendar-id LABEL` | Stable identity override, required for exports with no calendar name |
 | `--query TEXT` | Optional case-insensitive substring in event titles/descriptions; narrows new discovery only |
+| `--create-invoices` | Generate invoices for valid pending jobs, then mark verified successes processed |
 
 Use the default calendar identity unless an override is needed. If you choose a
 `--calendar-id`, use the same label consistently from the first import onward.
@@ -217,7 +244,7 @@ Once the Python helper starts, its exit codes mean:
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Calendar read and tracker update succeeded. Some jobs may still have validation errors and be unqueued. |
-| `1` | Runtime error, or `status=partial` because some stored events could not be rechecked. Inspect the JSON. |
+| `1` | Runtime error, or `status=partial` because stored events could not be rechecked or invoices failed. Inspect the JSON. |
 | `2` | Command-line usage error, such as a missing `--start`; usage guidance is not guaranteed to be JSON. |
 
 uv installation, dependency, or Python-launch failures are separate from the
@@ -256,8 +283,15 @@ Copilot uses the project skill at
 [`.github/skills/read-google-calendar/SKILL.md`](.github/skills/read-google-calendar/SKILL.md).
 The helper still reads a local export, despite the skill's historical name.
 Copilot interprets the request, supplies the command arguments, runs the helper,
-and summarizes its actual output. It does not refresh the export or generate
-invoices.
+and summarizes its actual output. The skill now adds `--create-invoices` by
+default. To avoid invoice creation, explicitly ask:
+
+```text
+/read-google-calendar Read my calendar from 2026-12-01 through today, read only; do not create invoices.
+```
+
+The skill never refreshes the export or sends invoices. Requests to develop
+or test the skill do not authorize running it on personal exports.
 
 If the skill is missing, type `/skills` inside Copilot and check that
 `read-google-calendar` is available. Project skills are discovered under
@@ -271,7 +305,7 @@ syntax may differ; do not assume Copilot's slash command works in every agent.
 ## 4. Understand what a read does
 
 A `read` is **not a dry run**: successful and partial reads update
-`CalDownloads/events.json`. The source ICS file remains unchanged. The tracker
+`CalendarData/events.json`. The source ICS file remains unchanged. The tracker
 is private and Git-ignored.
 
 The date range controls **new discovery**, not the entire pending queue.
@@ -285,23 +319,37 @@ jobs as retries, regardless of date.
 | `source_file`, `time_zone` | Confirm the selected export and filtering zone |
 | `discovered_event_count` | Occurrences matching the discovery interval and optional query |
 | `count`, `events` | Successfully checked eligible event details, possibly outside the interval |
-| `pending_job_count`, `pending_jobs` | Valid billable jobs ready for a future processing workflow |
+| `pending_job_count`, `pending_jobs` | Valid billable jobs still unprocessed, including failed invoice attempts |
+| `invoices_requested` | Whether --create-invoices was supplied |
+| `invoice_count`, `invoices` | Jobs finalized this run, with paths and created/recovered status |
+| `invoice_errors` | Client lookup, template, billing-data, filename, or save failures |
 | `notifications` | Newly billable jobs, corrected jobs, and validation problems |
 | `recheck_errors` | Stored events canceled or absent from the selected export |
 | `tracker_file`, `tracked_event_count` | Saved tracker location and total stored records |
 
-Use `pending_jobs`, not `events`, as the future work queue. Neither list proves
-that an invoice was generated. Client names and sample rates are in `clients.json`;
-the reader does not use them yet. The file has no `JobType`: that value comes
-from each calendar event.
+Use `pending_jobs`, not `events`, as the remaining work queue. Neither list proves
+that an invoice was generated: use `invoices` for verified successes.
+Client names, rates, and Template paths are in `clients.json`. The file has no
+`JobType`: that value comes from each calendar event.
 
-`Templates/BCTemplate.docx` is for `JobCode: BU`, and
+`Templates/BUTemplate.docx` is for `JobCode: BU`, and
 `Templates/MCTemplate.docx` is for `JobCode: MCDHH`. Both include `{{JobId}}`
-for the job/referral ID. Each Client row is prefilled from the matching client's
-`JobName`; the documents do not automatically refresh when the JSON changes.
-Future invoice generation should match the event's `JobCode` to `clients.json`
-and use its `JobName` as `ClientName`. See
+for the job/referral ID and `{{ClientName}}` for the matching client's current
+`JobName`. The generator follows the Template property rather than hardcoding
+this mapping; Windows and macOS path separators are accepted. It uses decimal
+arithmetic and rounds the final total to cents, half up. Remote jobs use zero
+mileage; multiline Location blocks become Word line breaks. See
 [Invoice templates and client rates](README.md#invoice-templates-and-client-rates).
+
+An invoice save is verified before processed, processed_at, and invoice_file
+are recorded under the tracker lock. Invoice paths in the tracker are relative
+to the workspace for portability. A crash or failed tracker save can leave a
+completed DOCX with an unprocessed record: the next attempt recovers an identical
+invoice bearing the same event identity without rewriting it. A different file
+or colliding event identity produces invoice_conflict and stays unprocessed.
+Never delete or overwrite a conflicting invoice automatically.
+Atomic publication uses same-folder hard links; use a local filesystem that
+supports them, such as NTFS or APFS.
 
 Job fields and validation are documented in
 [Required job details](README.md#required-job-details). `Hours` must come from
@@ -325,10 +373,16 @@ command. Re-reading an old export cannot detect the correction.
 | `tracker_busy` | Wait for the other read; do not delete the lock to bypass it |
 | `tracker_invalid` / `tracker_failed` | Repair/restore the tracker or resolve storage/permission problems without discarding history |
 | `status=partial` | Review `recheck_errors` and provide a fresh full export; absence does not prove deletion |
+| `clients_invalid` / `client_not_found` | Repair clients.json or add the matching JobCode, with JobName, rates, mileage allowance, and Template |
+| `invoice_template_invalid` | Fix the configured DOCX path or billing-table placeholders |
+| `invoice_data_invalid` / `invoice_filename_invalid` | Correct invalid billing values or filename characters; values are never silently substituted |
+| `invoice_write_failed` | Fix Invoices storage/permissions and hard-link support, then retry |
+| `invoice_conflict` | Preserve the existing file for review; do not reset completion flags or invent a new filename |
 
 Do not delete `events.json`, edit completion flags, or remove protected records
 to make a rerun succeed. Do not place raw JSON output or calendar exports in
 tracked files or send them to public documentation MCPs.
+Invoices and multiline addresses are private data too; keep `Invoices/` ignored.
 
 ## 6. Run development checks without AI
 

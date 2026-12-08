@@ -17,6 +17,7 @@ from icalendar import Calendar
 import recurring_ical_events
 
 from Scripts.job_details import is_valid_billable_job, job_validation_errors, parse_job_details
+from Scripts import invoices
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -320,6 +321,7 @@ def read_events(
         "calendar_id": calendar_id,
         "calendar_name": name or calendar_id,
         "time_zone": zone_name,
+        "calendar_time_zone": zone.key,
         "time_min_inclusive": lower.isoformat(),
         "time_max_exclusive": upper.isoformat(),
         "discovered_event_count": len(discovered),
@@ -355,7 +357,7 @@ def tracker_lock(directory: Path) -> Iterator[None]:
 def load_tracker(path: Path) -> dict[tuple[str, str], dict[str, Any]]:
     message = (
         "The event tracker is invalid or uses an unsupported schema. It has not been "
-        "replaced. Restore or repair CalDownloads/events.json before retrying; do not "
+        "replaced. Restore or repair CalendarData/events.json before retrying; do not "
         "discard invoice-processing history."
     )
     try:
@@ -425,9 +427,9 @@ def load_tracker(path: Path) -> dict[tuple[str, str], dict[str, Any]]:
     return records
 
 
-def update_tracker(result: dict[str, Any]) -> dict[str, Any]:
+def update_tracker(result: dict[str, Any], *, create_invoices: bool = False) -> dict[str, Any]:
     tracked_at = datetime.now().astimezone().isoformat()
-    directory = ROOT / "CalDownloads"
+    directory = ROOT / "CalendarData"
     destination = directory / "events.json"
     calendar_id = result.get("calendar_id")
     if not isinstance(calendar_id, str) or not calendar_id:
@@ -501,6 +503,45 @@ def update_tracker(result: dict[str, Any]) -> dict[str, Any]:
                 record.copy() for record in records.values()
                 if not record["processed"] and is_valid_billable_job(record)
             ]
+            saved_invoices = []
+            invoice_errors = []
+            if create_invoices and pending_jobs:
+                try:
+                    clients = invoices.load_clients(ROOT)
+                except invoices.InvoiceError as error:
+                    invoice_errors.append({"code": error.code, "message": str(error)})
+                else:
+                    zone = ZoneInfo(result["calendar_time_zone"])
+                    for pending in pending_jobs:
+                        identity = (pending["calendar_id"], pending["event_id"])
+                        try:
+                            event_date = stored_date(pending["start"], zone).astimezone(zone).date()
+                            path, recovered = invoices.create_invoice(ROOT, pending, clients, event_date)
+                        except invoices.InvoiceError as error:
+                            invoice_errors.append({
+                                "calendar_id": identity[0], "event_id": identity[1],
+                                "code": error.code, "message": str(error),
+                            })
+                            continue
+                        except (ValueError, KeyError, TypeError) as error:
+                            raise CalendarError(
+                                "tracker_invalid", "A pending invoice has invalid stored scheduling data. "
+                                "Repair the tracker without discarding history.",
+                            ) from error
+                        records[identity].update({
+                            "processed": True,
+                            "processed_at": datetime.now().astimezone().isoformat(),
+                            "invoice_file": path.relative_to(ROOT).as_posix(),
+                        })
+                        saved_invoices.append({
+                            "calendar_id": identity[0], "event_id": identity[1],
+                            "invoice_file": records[identity]["invoice_file"],
+                            "status": "recovered" if recovered else "created",
+                        })
+                pending_jobs = [
+                    record.copy() for record in records.values()
+                    if not record["processed"] and is_valid_billable_job(record)
+                ]
             tracker = {
                 "schema_version": 1,
                 "updated_at": tracked_at,
@@ -517,17 +558,22 @@ def update_tracker(result: dict[str, Any]) -> dict[str, Any]:
         raise CalendarError(
             "tracker_failed",
             "The export was read, but its tracker could not be updated. Check free disk "
-            "space and read/write permission for CalDownloads, then retry. No successful "
+            "space and read/write permission for CalendarData, then retry. No successful "
             "tracking update is being reported.",
         ) from error
     return {
         **result,
+        "status": "partial" if invoice_errors else result["status"],
         "tracked_at": tracked_at,
         "tracker_file": str(destination),
         "tracked_event_count": len(records),
         "pending_jobs": pending_jobs,
         "pending_job_count": len(pending_jobs),
         "notifications": notifications,
+        "invoices_requested": create_invoices,
+        "invoice_count": len(saved_invoices),
+        "invoices": saved_invoices,
+        "invoice_errors": invoice_errors,
     }
 
 
@@ -541,6 +587,7 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument("--calendar-id", help="Stable calendar label; default is the export's calendar name.")
     command.add_argument("--time-zone", help="IANA time zone; default is the export's zone, or UTC.")
     command.add_argument("--query", help="Optional case-insensitive title/description substring for discovery.")
+    command.add_argument("--create-invoices", action="store_true", help="Create DOCX invoices for all valid pending jobs.")
     return result
 
 
@@ -549,11 +596,11 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         raise CalendarError("invalid_date_range", "The end date precedes the start date.")
     if args.time_zone:
         resolve_window(args.start, args.end, args.time_zone)
-    records = load_tracker(ROOT / "CalDownloads" / "events.json")
+    records = load_tracker(ROOT / "CalendarData" / "events.json")
     path = select_ics_file(args.ics_file)
     return update_tracker(read_events(
         path, args.calendar_id, args.start, args.end, args.time_zone, args.query, records
-    ))
+    ), create_invoices=args.create_invoices)
 
 
 def main(argv: list[str] | None = None) -> int:

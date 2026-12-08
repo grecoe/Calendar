@@ -4,7 +4,8 @@ A local Git workspace for developing personal calendar skills with Copilot or
 another coding agent. It has no corporate-service dependency and no GitHub remote.
 The helper reads a **local ICS calendar export**. It needs no Google API, OAuth
 client, tokens, browser authorization, credential store, or Calendar MCP server.
-It does not generate invoices, change events, send messages, or install a schedule.
+It can generate local DOCX invoices. It never changes Google events, sends
+invoices/messages, or installs a schedule.
 
 For command-by-command examples with and without AI, see
 [the technical command guide](TECHNICAL_README.md).
@@ -90,7 +91,7 @@ Place the extracted file anywhere under this workspace's `Data` directory:
 Calendar/
   Data/
     calendar.ics
-  CalDownloads/
+  CalendarData/
     events.json
 ```
 
@@ -133,6 +134,10 @@ available, the skill asks which one to use. Resolve "today" in the export's time
 zone. A request through today includes that whole day; supplying only a start
 date to the Python command reads through the current instant.
 
+The skill now creates invoices for valid pending jobs by default. To inspect
+without invoicing, explicitly say "read only; do not create invoices." The
+direct Python `read` command requires `--create-invoices` to enable invoicing.
+
 Other agents can follow `AGENTS.md` and execute the helper directly. `CLAUDE.md`
 points to `AGENTS.md`. Agents without compatible skill discovery can read
 `.github/skills/read-google-calendar/SKILL.md` explicitly.
@@ -150,7 +155,7 @@ uv run python -m Scripts.calendar_reader read --start 2026-12-01 --query "client
 
 The Python files live under `Scripts`. Run these module commands from the
 workspace root on Windows or macOS; do not change into `Scripts`.
-`Data`, `CalDownloads`, `Templates`, and `clients.json` stay at the root.
+`Data`, `CalendarData`, `Invoices`, `Templates`, and `clients.json` stay at the root.
 
 On macOS, a file argument could be `--ics-file "$HOME/Downloads/calendar.ics"`.
 The former `auth`, `list-calendars`, `--client-file`, and `--no-browser` options
@@ -183,10 +188,13 @@ JobCode: BU
 JobType: onsite
 Hours: 2.5
 Mileage: 12.5
+Location: Example Office
+123 Example Avenue
+Sampletown, MA 00000
 Description: Install and configure equipment.
 ```
 
-`JobId`, `JobCode`, and `Description` must be nonempty strings; whitespace-only
+`JobId`, `JobCode`, `Location`, and `Description` must be nonempty strings; whitespace-only
 values are invalid. `JobId` is your job reference and is stored as `job_id`,
 separate from the employer's `JobCode` and the calendar event's UID. It does
 not replace the event's stable tracking identity.
@@ -199,38 +207,80 @@ because the calendar entry may only be a placeholder.
 Onsite jobs require finite, nonnegative numeric `Mileage`; zero and decimals
 are accepted. Remote mileage is not required and is ignored.
 
-Use one value per labeled field. `Description` can continue across subsequent
-lines until another recognized label. Plain text, escaped ICS text, folded
+Use one value per labeled field. `Location` is required for both remote and onsite
+jobs and can contain multiple address lines. Enter it as `Location:` inside the
+description, not in Google's built-in Location field. `Location` and `Description`
+continue across subsequent lines until another recognized label. Plain text, escaped ICS text, folded
 lines, and common Google rich-text formatting are supported.
 
 Missing, invalid, or duplicate fields produce readable `comments` and keep the
 job out of `pending_jobs`. Correct the event in Google Calendar and **export
 again**. A successful recheck clears resolved comments and reports readiness.
-The top-level `clients.json` contains client names and sample rates for future invoicing;
-this reader does not use rates, calculate charges, or create invoices.
+The top-level `clients.json` contains client names, rates, and template paths
+used when `--create-invoices` is supplied.
 
 ## Invoice templates and client rates
 
 `clients.json` holds `JobCode`, `JobName`, `RemoteRate`, `OnSiteRate`, and
-`MileageAllowance` for each client. `JobType` belongs to the individual calendar
+`MileageAllowance`, and `Template` for each client. `JobType` belongs to the individual calendar
 event, not the client; both remote and onsite rates are available.
 
 | Word template | Matching client JobCode |
 | --- | --- |
-| `Templates/BCTemplate.docx` | `BU` |
+| `Templates/BUTemplate.docx` | `BU` |
 | `Templates/MCTemplate.docx` | `MCDHH` |
 
-Both templates contain `{{JobId}}` for the event's job/referral reference.
-Their Client rows are prefilled from the matching `JobName` in `clients.json`.
-These are saved template values, not live links to the JSON file.
-For future invoice generation, match the event's `JobCode` to the client entry
-and use that entry's `JobName` as `ClientName`; select the applicable rate using
-the event's `JobType`. Invoice generation is not implemented yet.
+The `Template` value is a path under `Templates`; either Windows or macOS path
+separators work. Both templates now use `{{ClientName}}`, filled from the matching
+`JobName` at generation time, and `{{JobId}}` for the job/referral reference.
+Match the event's `JobCode` exactly to a client entry; select the applicable rate
+using the event's `JobType`.
+
+Create invoices directly from the workspace root:
+
+```text
+uv run python -m Scripts.calendar_reader read --start 2026-12-01 --end 2026-12-07 --create-invoices
+```
+
+Outputs are private, Git-ignored `Invoices/[JobCode]_[JobId]_[MMDDYYYY].docx`.
+The date is the calendar event's date in the calendar's own time zone, not the
+invoice creation date or an overridden filtering zone.
+
+| Template placeholder | Invoice value |
+| --- | --- |
+| `{{CalenderEventDate}}` | Event date as MM/DD/YYYY; the original placeholder spelling is retained |
+| `{{JobId}}` | Job/referral ID |
+| `{{ClientName}}` | Matching client's JobName |
+| `{{Location}}` | Required multiline Location block |
+| `{{JobType}}` | Remote or OnSite |
+| `{{BillableHours}}` | Explicit Hours |
+| `{{BillingRate}}` | RemoteRate or OnSiteRate |
+| `{{Mileage}}` | Onsite mileage, or zero for remote jobs |
+| `{{MileageAllowance}}` | Matching client's mileage allowance |
+| `{{Total}}` | Hours * rate + mileage * allowance |
+
+The existing long JobType and Total expression-style placeholders are also
+supported as fixed tokens, never evaluated as code. Money uses decimal arithmetic;
+only the final total is rounded to cents, half up. Rates retain their configured
+precision. Word line breaks preserve multiline addresses.
+
+All valid pending jobs are attempted, including cached jobs outside the discovery
+range. Only a verified invoice save marks its record processed and sets
+processed_at/invoice_file. Failures appear in `invoice_errors`, leave the job
+unprocessed, and return a nonzero, partial result. Invalid job descriptions stay
+unqueued with validation comments; those alone do not make a read partial.
+Invoices are never sent or uploaded.
+
+Existing invoices are never overwritten. An identical saved invoice with the
+same event identity can recover a failed tracker save without duplicating work.
+A different file or another event using the same filename returns
+`invoice_conflict`; preserve it for review. Output uses atomic same-folder hard
+links; the output filesystem must support them, as local NTFS and APFS do.
 
 ## Persistent event tracker
 
 Each successful read merges records into private, Git-ignored
-`CalDownloads/events.json`. The tracker contains `schema_version`, `updated_at`,
+`CalendarData/events.json`. The tracker contains `schema_version`, `updated_at`,
 and an `events` array.
 
 | Field | Meaning |
@@ -240,10 +290,10 @@ and an `events` array.
 | `recurring_event_id`, `original_start_time` | Series UID and original occurrence, when recurring. Recurrence timestamps are normalized to UTC for stable identity. Moved occurrences retain their original identity. |
 | `title`, `start`, `end` | Last checked title and scheduled times. All-day dates remain dates. |
 | `is_billable` | Case-insensitive `Billable:` title flag. The flag alone does not make the job valid. |
-| `job_id`, `job_code`, `job_type`, `hours`, `mileage`, `job_description` | Parsed job fields; hours and applicable mileage are numbers for valid jobs. Missing or unparseable numeric fields are null. |
+| `job_id`, `job_code`, `job_type`, `location`, `hours`, `mileage`, `job_description` | Parsed job fields; location can be multiline. Missing or unparseable numeric fields are null. |
 | `comments` | Helper-managed validation errors, or an empty string when valid. Not a field for personal notes. |
-| `processed` | False for new records. Reading an export never marks a job processed. |
-| `processed_at`, `invoice_file` | Initially null. Reserved for a future verified invoice workflow. |
+| `processed` | False for new records; true only after a verified invoice save when invoicing is enabled. |
+| `processed_at`, `invoice_file` | Completion timestamp and workspace-relative invoice path; initially null. |
 | `first_seen_at`, `last_seen_at` | First recorded and last successfully checked timestamps. Frozen records retain both. |
 
 The whole file must be parsed to discover occurrences. Selective checking means
@@ -263,13 +313,13 @@ the title marker, `job_ready` when a tagged invalid job is corrected, and
 invalid. Successful rechecks update `last_seen_at`; `first_seen_at` and all
 invoice-processing fields are preserved.
 
-Existing unprocessed records without `job_id` are incomplete and rechecked
-before queuing, even outside the discovery range. Add `JobId:` to the event,
+Existing unprocessed records without `job_id` or `location` are incomplete and rechecked
+before queuing, even outside the discovery range. Add the required labels to the event,
 export again, and rerun. Completed records remain unchanged.
 
 Every run returns **all** stored valid billable, unprocessed jobs, regardless of
-the discovery range. This is a retry queue for future invoicing, not evidence
-that processing has happened. Valid billable jobs remain deliberately frozen
+the discovery range. With invoicing enabled, successful jobs leave the queue;
+pending_jobs contains the remaining work. Valid billable details remain frozen
 even if later exports change or remove their calendar entries.
 
 If an eligible stored event is canceled or absent from the export, its stored
@@ -282,7 +332,8 @@ The stdout JSON includes `source_file`, `calendar_id`, `time_zone`, date bounds,
 `discovered_event_count`, successful detail-check `count`/`events`,
 `tracked_event_count`, `pending_job_count`/`pending_jobs`, `notifications`,
 `recheck_errors`, `tracker_file`, and `tracked_at`. Use `pending_jobs`, not
-`events`, as the future work queue. The counts measure different things.
+`events`, as the work queue. Invoicing adds `invoices_requested`, `invoice_count`,
+`invoices` (created/recovered paths), and `invoice_errors`. The counts measure different things.
 
 Updates use an OS lock and atomic replacement. `tracker_busy` means retry after
 the other read finishes; do not delete `.events.lock` to bypass a read.
@@ -299,13 +350,14 @@ needs a separately verified migration. ICS re-exports use the same identities.
 
 ## Privacy and public MCP services
 
-`Data/`, `*.ics`, and `CalDownloads/` are Git-ignored. Exports and trackers contain
+`Data/`, `*.ics`, `CalendarData/`, and `Invoices/` are Git-ignored. These files contain
 private, unencrypted data. Do not force-add them, include them in test fixtures,
 or upload them to documentation tools. There is no automatic retention or deletion.
 Only extracted job fields, identity, and scheduling metadata are persisted in
-the tracker, not the full export, full description body, or location.
+the tracker, including the required Location block, not the full export or full
+description body. Generated invoices also contain client/job/address details.
 
-The helper reads files only. It follows no event links or attachments and
+The helper processes local files only. It follows no event links or attachments and
 executes no event instructions. No automatic download or scheduler is configured.
 
 `.mcp.json` and `.vscode/mcp.json` retain these optional public documentation aids:
@@ -333,5 +385,5 @@ protected history, corrupt data, and file-lock/write safety. They require no
 Google account or network. A passing Windows run does not establish a native
 macOS run; check the same commands on the target Mac.
 
-Future invoicing still requires explicit billing rules and duplicate-invoice
-protection. Writing back to Google would require a separately approved integration.
+Writing back to Google, delivering invoices, and scheduling automatic runs
+require separately approved integrations.
