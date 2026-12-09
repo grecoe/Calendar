@@ -217,6 +217,21 @@ description, not in Google's built-in Location field. `Location` and `Descriptio
 continue across subsequent lines until another recognized label. Plain text, escaped ICS text, folded
 lines, and common Google rich-text formatting are supported.
 
+For one-off customers, use `JobCode: General` (not `JobId: General`).
+Keep a unique job reference in `JobId` and add both customer fields:
+
+```text
+CustomerName: Example Company
+CustomerAddress: 100 Example Lane
+Suite 2
+Sampletown, MA 00000
+```
+
+Both must be nonempty strings for General jobs. `CustomerAddress` continues
+until the next recognized label and is the customer's billing address, separate
+from the required job `Location`. They are stored as `customer_name` and
+`customer_address`. Other job codes do not require these fields.
+
 Missing, invalid, or duplicate fields produce readable `comments` and keep the
 job out of `pending_jobs`. Correct the event in Google Calendar and **export
 again**. A successful recheck clears resolved comments and reports readiness.
@@ -233,12 +248,20 @@ event, not the client; both remote and onsite rates are available.
 | --- | --- |
 | `Templates/BUTemplate.docx` | `BU` |
 | `Templates/MCTemplate.docx` | `MCDHH` |
+| `Templates/GeneralTemplate.docx` | `General` |
 
 The `Template` value is a path under `Templates`; either Windows or macOS path
-separators work. Both templates now use `{{ClientName}}`, filled from the matching
+separators work. Named-client templates use `{{ClientName}}`, filled from the matching
 `JobName` at generation time, and `{{JobId}}` for the job/referral reference.
 Match the event's `JobCode` exactly to a client entry; select the applicable rate
 using the event's `JobType`.
+
+General has no configured `JobName`: its `ClientName` comes from the event's
+`CustomerName`. Its separate template has a Customer Information section at
+the top with `{{CustomerName}}` and `{{CustomerAddress}}`; both placeholders are
+required in General template tables. The initial General rates match MCDHH:
+$85/hour remote, $90/hour onsite, and $0.70/mile. They are separate configuration
+values, not a live link to MCDHH.
 
 Create invoices directly from the workspace root:
 
@@ -254,7 +277,9 @@ invoice creation date or an overridden filtering zone.
 | --- | --- |
 | `{{CalenderEventDate}}` | Event date as MM/DD/YYYY; the original placeholder spelling is retained |
 | `{{JobId}}` | Job/referral ID |
-| `{{ClientName}}` | Matching client's JobName |
+| `{{ClientName}}` | Matching client's JobName, or event CustomerName for General |
+| `{{CustomerName}}` | General event's customer/company name |
+| `{{CustomerAddress}}` | General event's multiline customer billing address, separate from Location |
 | `{{Location}}` | Required multiline Location block |
 | `{{JobType}}` | Remote or OnSite |
 | `{{BillableHours}}` | Explicit Hours |

@@ -100,12 +100,14 @@ Description: Provide remote setup assistance.
 | Description label | Required value |
 | --- | --- |
 | `JobId:` | Nonempty string identifying the job; stored as `job_id` |
-| `JobCode:` | Nonempty employer code, such as `BU` or `MCDHH` |
+| `JobCode:` | Nonempty client code, such as `BU`, `MCDHH`, or `General` |
 | `JobType:` | `remote` or `onsite`, ignoring case |
 | `Location:` | Required nonempty string for both job types; can contain multiple address lines |
 | `Hours:` | Finite, nonnegative number; zero and decimals are accepted |
 | `Mileage:` | Finite, nonnegative number for onsite jobs; optional and ignored for remote jobs |
 | `Description:` | Nonempty job summary; can continue across multiple lines until the next recognized label |
+| `CustomerName:` | Required nonempty customer/company name for `JobCode: General` |
+| `CustomerAddress:` | Required multiline customer billing address for General; separate from job Location |
 
 Labels are case-insensitive, and surrounding whitespace is trimmed. Empty or
 whitespace-only strings and duplicate labels are invalid. Negative numbers,
@@ -123,6 +125,9 @@ the calendar's UID/recurring-occurrence identity. It stays a string, including
 leading zeros, and does not replace the event's stable tracking identity.
 With invoicing enabled, JobCode must exactly match an entry in `clients.json`.
 Its JobName, rates, mileage allowance, and Template determine the invoice.
+General omits JobName and uses the event's CustomerName instead. Its CustomerAddress
+continues until the next recognized label. Use `JobCode: General`, not
+`JobId: General`; JobId remains the individual job reference.
 
 A title marker alone is not enough. For example, `JobId:` without a value
 produces a `JobId` error in the record's `comments` in
@@ -335,7 +340,11 @@ Client names, rates, and Template paths are in `clients.json`. The file has no
 `Templates/BUTemplate.docx` is for `JobCode: BU`, and
 `Templates/MCTemplate.docx` is for `JobCode: MCDHH`. Both include `{{JobId}}`
 for the job/referral ID and `{{ClientName}}` for the matching client's current
-`JobName`. The generator follows the Template property rather than hardcoding
+`JobName`. `Templates/GeneralTemplate.docx` is for `JobCode: General`, which has no
+configured JobName. It uses CustomerName as ClientName and adds required
+`{{CustomerName}}` and `{{CustomerAddress}}` table placeholders at the top.
+General starts with the same rates as MCDHH, configured independently.
+The generator follows the Template property rather than hardcoding
 this mapping; Windows and macOS path separators are accepted. It uses decimal
 arithmetic and rounds the final total to cents, half up. Remote jobs use zero
 mileage; multiline Location blocks become Word line breaks. See

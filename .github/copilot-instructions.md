@@ -12,7 +12,8 @@ The helper reads a local ICS file without OAuth or a live Google connection.
 The skill also creates local DOCX invoices for valid pending jobs unless the
 user explicitly requests a read-only/preview run. Use the helper's
 `--create-invoices` flag; never implement invoice arithmetic or tracker updates
-ad hoc. Client names, rates, and template paths come from clients.json.
+ad hoc. Client names, rates, and template paths come from clients.json, except
+General jobs use CustomerName and CustomerAddress from the event.
 It cannot change events or send invoices. Refreshing an export is a manual step.
 
 The public MCP servers provide library and public-repository documentation only.

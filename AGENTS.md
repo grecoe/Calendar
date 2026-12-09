@@ -37,7 +37,7 @@ APIs, OAuth, credential stores, or a Calendar MCP server.
 - `.vscode/mcp.json`: equivalent public endpoints for VS Code.
 - `Data/`: private, Git-ignored ICS exports, optionally in personal subfolders.
 - `clients.json`: client names, rates, and Template paths keyed by JobCode.
-- `Templates/`: BUTemplate.docx for BU and MCTemplate.docx for MCDHH.
+- `Templates/`: BUTemplate.docx for BU, MCTemplate.docx for MCDHH, and GeneralTemplate.docx for General.
 - `README.md`: installation, calendar export steps, examples, and limitations.
 
 ## Code and prompt conventions
@@ -79,6 +79,9 @@ processing; reject a different calendar rather than mixing tracker records.
 Require labeled JobId, JobCode, JobType, Location, Hours, and Description in the event description.
 Location is required for both job types and supports multiple address lines.
 Location and Description continue until the next recognized label.
+General jobs additionally require nonempty CustomerName and CustomerAddress;
+store them as customer_name and customer_address. CustomerAddress is multiline
+and distinct from the job Location.
 JobId must be a nonempty string, stored as `job_id`; do not derive it from the ICS UID.
 Hours must be finite, numeric, and nonnegative for both job types; zero and
 decimals are valid. Store it as `hours`, never derived from event start/end times.
@@ -111,7 +114,9 @@ The CLI stays read-only with respect to invoicing unless `--create-invoices` is
 passed. The skill uses this flag by default unless the user asks for read-only
 or preview operation. Never run real-calendar invoice creation merely to test code.
 Match JobCode exactly to clients.json, use JobName and the configured Template,
-and choose the rate from the event's JobType. Template paths must stay inside
+and choose the rate from the event's JobType. General has no JobName; use its
+event's CustomerName as ClientName and require CustomerName/CustomerAddress
+table placeholders in its template. Template paths must stay inside
 Templates and work with Windows or macOS separators.
 Use Decimal arithmetic and round only the final total to cents, half up.
 Save as `Invoices/[JobCode]_[JobId]_[MMDDYYYY].docx` using the event's date in
