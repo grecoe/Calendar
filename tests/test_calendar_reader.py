@@ -68,7 +68,8 @@ class JobDetailsTests(unittest.TestCase):
 
     def test_general_requires_customer_fields_without_changing_other_job_codes(self):
         for key, label in (("customer_name", "CustomerName"), ("customer_address", "CustomerAddress")):
-            for value in (None, "", " \t", 123, False):
+            invalid_values = (None, 123, False) if key == "customer_address" else (None, "", " \t", 123, False)
+            for value in invalid_values:
                 with self.subTest(key=key, value=value):
                     record = {
                         **VALID_JOB_FIELDS, "job_code": "General", "is_billable": True, "processed": False,
@@ -82,6 +83,22 @@ class JobDetailsTests(unittest.TestCase):
         missing = job_details.parse_job_details(VALID_JOB_DESCRIPTION.replace("TEST-1", "General"))
         self.assertIn("CustomerName is required", missing["comments"])
         self.assertIn("CustomerAddress is required", missing["comments"])
+
+    def test_general_accepts_explicitly_blank_customer_address_but_not_customer_name(self):
+        description = (
+            VALID_JOB_DESCRIPTION.replace("TEST-1", "General")
+            + "\nCustomerName: Synthetic Customer\nCustomerAddress: "
+        )
+        for value in ("", " \t"):
+            with self.subTest(value=value):
+                result = job_details.parse_job_details(description + value)
+                self.assertEqual(result["customer_address"], "")
+                self.assertEqual(result["comments"], "")
+                self.assertTrue(job_details.is_valid_billable_job({**result, "is_billable": True}))
+                missing_name = job_details.parse_job_details(
+                    description.replace("Synthetic Customer", value),
+                )
+                self.assertIn("CustomerName is required", missing_name["comments"])
 
     def test_general_duplicate_customer_labels_are_invalid(self):
         description = (

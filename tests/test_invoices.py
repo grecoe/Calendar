@@ -150,6 +150,21 @@ class InvoiceTests(WorkspaceTests):
         self.assertEqual(fixed["notifications"][0]["code"], "job_ready")
         self.assertTrue(self.saved()["events"][0]["processed"])
 
+    def test_general_invoice_accepts_blank_customer_address(self):
+        self.use_general_template()
+        self.write_calendar(event_block(
+            description=VALID_JOB_DESCRIPTION.replace("TEST-1", "General")
+            + "\nCustomerName: Synthetic Customer\nCustomerAddress:\nMileage: 0",
+        ))
+        result = self.invoice()
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["invoice_count"], 1)
+        path = self.root / result["invoices"][0]["invoice_file"]
+        self.assertEqual(self.values(path)["Company Name:"], "Synthetic Customer")
+        self.assertEqual(self.values(path)["Company Address:"], "")
+        self.assertEqual(self.saved()["events"][0]["customer_address"], "")
+        self.assertTrue(self.saved()["events"][0]["processed"])
+
     def test_general_template_cannot_omit_customer_information(self):
         self.clients[0]["JobCode"] = "General"
         self.write_clients()

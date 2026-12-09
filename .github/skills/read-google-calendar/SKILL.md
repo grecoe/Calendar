@@ -79,9 +79,11 @@ rule for onsite jobs; remote mileage is ignored. Location is a required nonempty
 `Location:` block inside the description for both job types, not Google's
 built-in Location field. It can span multiple address lines until the next
 recognized label. Description supports the same multiline behavior.
-For `JobCode: General`, also require nonempty CustomerName and CustomerAddress,
-stored as customer_name and customer_address. CustomerAddress supports multiple
-lines until the next recognized label and is distinct from the job Location.
+For `JobCode: General`, also require a nonempty CustomerName and a CustomerAddress
+label whose value may be blank, stored as customer_name and customer_address.
+A blank address is an empty string; a missing label is invalid.
+CustomerAddress supports multiple lines until the next recognized label and is
+distinct from the job Location.
 JobId remains an individual job reference, not the General code.
 Missing/invalid/duplicate
 fields become readable `comments` in `CalendarData/events.json`; invalid jobs

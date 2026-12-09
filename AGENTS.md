@@ -79,9 +79,10 @@ processing; reject a different calendar rather than mixing tracker records.
 Require labeled JobId, JobCode, JobType, Location, Hours, and Description in the event description.
 Location is required for both job types and supports multiple address lines.
 Location and Description continue until the next recognized label.
-General jobs additionally require nonempty CustomerName and CustomerAddress;
-store them as customer_name and customer_address. CustomerAddress is multiline
-and distinct from the job Location.
+General jobs additionally require a nonempty CustomerName and a CustomerAddress
+label whose value may be blank; store them as customer_name and customer_address.
+Use an empty string for an explicitly blank address, not None (missing label).
+CustomerAddress is multiline and distinct from the job Location.
 JobId must be a nonempty string, stored as `job_id`; do not derive it from the ICS UID.
 Hours must be finite, numeric, and nonnegative for both job types; zero and
 decimals are valid. Store it as `hours`, never derived from event start/end times.

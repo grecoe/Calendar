@@ -72,6 +72,21 @@ the calendar.
 Billable: Equipment setup
 ```
 
+**General Job: Event Description Remote**
+```text
+JobCode: General
+JobId: ABCDE
+JobType: Remote
+Mileage: 0
+Hours: 2
+Description: Install and configure equipment.
+Location: 225 Main Street
+North Reading MA 98564
+CustomerName: Freds Apothecary
+CustomerAddress: 2345 West Main Street
+Londonderry NH 60124
+```
+
 **Onsite job: event description**
 
 ```text
@@ -107,10 +122,11 @@ Description: Provide remote setup assistance.
 | `Mileage:` | Finite, nonnegative number for onsite jobs; optional and ignored for remote jobs |
 | `Description:` | Nonempty job summary; can continue across multiple lines until the next recognized label |
 | `CustomerName:` | Required nonempty customer/company name for `JobCode: General` |
-| `CustomerAddress:` | Required multiline customer billing address for General; separate from job Location |
+| `CustomerAddress:` | Required label for General; value may be blank or a multiline customer billing address, separate from job Location |
 
 Labels are case-insensitive, and surrounding whitespace is trimmed. Empty or
-whitespace-only strings and duplicate labels are invalid. Negative numbers,
+whitespace-only required values and duplicate labels are invalid, except
+`CustomerAddress:` may be blank for General jobs. Negative numbers,
 `NaN`, and infinity are invalid for hours and applicable mileage.
 `Hours` is the explicit billable duration, **not** the event's scheduled length.
 `Description:` is a label inside the description box, not a separate Google

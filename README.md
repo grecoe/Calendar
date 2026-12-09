@@ -227,7 +227,8 @@ Suite 2
 Sampletown, MA 00000
 ```
 
-Both must be nonempty strings for General jobs. `CustomerAddress` continues
+Both labels are required for General jobs. `CustomerName` must be nonempty;
+`CustomerAddress:` may have a blank value. A supplied address continues
 until the next recognized label and is the customer's billing address, separate
 from the required job `Location`. They are stored as `customer_name` and
 `customer_address`. Other job codes do not require these fields.
