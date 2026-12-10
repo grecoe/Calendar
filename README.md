@@ -230,11 +230,11 @@ Suite 2
 Sampletown, MA 00000
 ```
 
-Both labels are required for General, DPC, and Harvard jobs. `CustomerName` must be nonempty;
+Both labels are required for General jobs. `CustomerName` must be nonempty;
 `CustomerAddress:` may have a blank value. A supplied address continues
 until the next recognized label and is the customer's billing address, separate
 from the required job `Location`. They are stored as `customer_name` and
-`customer_address`. BU and MCDHH use configured institutional recipients.
+`customer_address`. BU, MCDHH, DPC, and Harvard use configured institutional recipients.
 
 Missing, invalid, or duplicate fields produce readable `comments` and keep the
 job out of `pending_jobs`. Correct the event in Google Calendar and **export
@@ -261,14 +261,16 @@ or necessarily one per calendar month.
 
 The `Template` value is a path under `Templates`; either Windows or macOS path
 separators work. `BaseTemplateNew.docx` is their shared layout, with fictional
-issuer details, an invoice-number/date/recipient table, a repeating assignment
+issuer details, an invoice-number/date/recipient/description table, a repeating assignment
 table, and reimbursement totals. MCDHH alone adds a Request ID column.
 The original source invoices are private and ignored, and remain unchanged.
 Replace fictional issuer details in private template copies before actual use.
 
-BU and MCDHH use configured institutional recipients. DPC, Harvard, and General
-use event CustomerName/CustomerAddress. Named codes must have a consistent
-recipient across jobs; General additionally separates invoices by recipient.
+BU, MCDHH, DPC, and Harvard use configured institutional recipients, including
+the partial address blocks from the original examples, without personal contacts.
+Only General requires event CustomerName/CustomerAddress and separates invoices
+by recipient. Additional named codes explicitly configured to use event recipients
+must have consistent billing details across included jobs.
 
 Remote/onsite hourly defaults are BU $86/$91, MCDHH and DPC $79/$84, and
 Harvard $115/$120. The base-plus-$5 assumption was explicitly requested:
@@ -286,10 +288,17 @@ uv run python -m Scripts.calendar_reader read --start 2026-12-01 --end 2026-12-0
 ```
 
 Outputs are private, Git-ignored
-`Invoices/[JobCode]_[MMDDYYYY start]_[MMDDYYYY end].docx`; General adds an
-opaque recipient suffix. Spans may cross months. Invoice date is the span's
-last included date; invoice number stays `[ENTER INVOICE NUMBER]` for manual
-entry in Word. Assignment dates/times use the calendar's own time zone.
+`Invoices/[JobCode]_[MMDDYYYY start]_[MMDDYYYY end].docx` for named clients.
+General uses `Invoices/General_[client initials]_[MMDDYYYY invoice date].docx`
+with one date, such as `General_ECS_12102026.docx`. Initials/date collisions
+are reported without overwriting. Spans may cross months. Invoice date is the span's
+last included date. Invoice number and the invoice-level description stay
+`[ENTER INVOICE NUMBER]` and `[ENTER INVOICE DESCRIPTION]` for manual entry in
+the intro table in Word. The latter is not taken from job descriptions.
+Assignment dates use the calendar's own time zone; no event times are printed.
+The bottom table shows total remote and/or onsite hours at each current
+configured rate, with a service subtotal per type. Mixed invoices have two
+hours-at-rate rows; single-type invoices have one.
 Rates and reimbursements use Decimal; only the final combined total is
 rounded to cents, half up. Intermediate amounts retain their precision.
 
@@ -307,10 +316,11 @@ single-job templates/filenames, require JobId for filenames, and attempt all
 cached pending jobs. Previously completed invoices are never reset or rebilled.
 
 For a routine successful invoice run, the expected agent response identifies
-the local file and remaining work, for example:
+the local file, total invoiced across customers, and remaining work, for example:
 
 ```text
 Created: Invoices\BU_12012026_12072026.docx
+Total invoiced: $172.00
 Remaining valid pending jobs: 0
 ```
 
@@ -387,7 +397,11 @@ The stdout JSON includes `source_file`, `calendar_id`, `time_zone`, date bounds,
 `tracked_event_count`, `pending_job_count`/`pending_jobs`, `notifications`,
 `recheck_errors`, `tracker_file`, and `tracked_at`. Use `pending_jobs`, not
 `events`, as the work queue. Invoicing adds `invoices_requested`, `invoice_count`,
-`invoices` (created/recovered paths), and `invoice_errors`. The counts measure different things.
+`invoices` (created/recovered paths and each `invoice_total`), `invoice_total`
+(the combined total across customers), and `invoice_errors`. Totals are
+two-decimal strings, summed from finalized invoice amounts including
+reimbursements, never from skipped or failed invoices.
+The counts measure different things.
 
 Updates use an OS lock and atomic replacement. `tracker_busy` means retry after
 the other read finishes; do not delete `.events.lock` to bypass a read.

@@ -19,7 +19,7 @@ LABELS = {
     "requestid": "request_id",
     "onsitehours": "onsite_hours",
 }
-CUSTOMER_CODES = {"General", "DPC", "Harvard"}
+CUSTOMER_CODES = {"General"}
 
 
 class DescriptionText(HTMLParser):

@@ -83,7 +83,7 @@ processing; reject a different calendar rather than mixing tracker records.
 Require labeled JobCode, JobType, Location, Hours, and Description in the event description.
 Location is required for both job types and supports multiple address lines.
 Location and Description continue until the next recognized label.
-General, DPC, and Harvard jobs additionally require a nonempty CustomerName and a CustomerAddress
+General jobs additionally require a nonempty CustomerName and a CustomerAddress
 label whose value may be blank; store them as customer_name and customer_address.
 Use an empty string for an explicitly blank address, not None (missing label).
 CustomerAddress is multiline and distinct from the job Location.
@@ -127,18 +127,31 @@ The CLI stays read-only with respect to invoicing unless `--create-invoices` is
 passed. The skill uses this flag by default unless the user asks for read-only
 or preview operation. Never run real-calendar invoice creation merely to test code.
 Match JobCode exactly to clients.json, use JobName and the configured Template,
-and choose the rate from the event's JobType. BU/MCDHH use configured institutional recipients. DPC/Harvard/General use
-event CustomerName/CustomerAddress. Named codes must have consistent recipients
-within a span; General additionally separates invoices by recipient.
+and choose the rate from the event's JobType. BU/MCDHH/DPC/Harvard use configured
+institutional recipients and the partial address blocks from the original
+examples, without named personal contacts. Only General requires event
+CustomerName/CustomerAddress and separates invoices by recipient. Additional
+named codes explicitly configured to use event recipients must have consistent
+billing details within a span.
 Template paths must stay inside
 Templates and work with Windows or macOS separators.
 Use Decimal arithmetic and round only the final group total to cents, half up.
 All supplied clients use InvoiceMode: period. Save as
-`Invoices/[JobCode]_[MMDDYYYY start]_[MMDDYYYY end].docx`, with an opaque
-recipient suffix for General. Spans need not match months. Only unprocessed
+`Invoices/[JobCode]_[MMDDYYYY start]_[MMDDYYYY end].docx` for named clients.
+General uses `Invoices/General_[client initials]_[MMDDYYYY invoice date].docx`,
+with one date and uppercase initials from CustomerName. Preserve the full
+billing span inside the document; matching initials/date filenames must report
+invoice_conflict without overwriting. Spans need not match months. Only unprocessed
 overlapping jobs are included; processed overlaps appear in already_processed.
-Print assignment dates/times in the calendar's own time zone. Use the span's
-last included date as InvoiceDate and leave [ENTER INVOICE NUMBER] for manual entry.
+Print assignment dates only in the calendar's own time zone; omit the Time
+column. The bottom table must total remote and onsite hours separately at
+their current configured rates, with one row per applicable type and a
+service subtotal for each. Keep Miles, Mileage, and Travel on separate Word
+lines within reimbursement cells. Preserve both template line breaks and
+inserted multiline values when replacing placeholders. Use the span's
+last included date as InvoiceDate. Leave [ENTER INVOICE NUMBER] and
+[ENTER INVOICE DESCRIPTION] in the intro table for manual entry; do not infer
+the invoice-level description from calendar job descriptions.
 Bill mixed remote/onsite hours at the two configured rates. DPC/MCDHH additionally
 earn mileage allowance plus miles/50*$39.50 travel reimbursement. Do not silently
 substitute zero for unconfirmed BU/Harvard mileage allowances.
@@ -155,8 +168,11 @@ must block duplicate billing via a different span after a failed tracker save.
 Different files or colliding identities must report invoice_conflict.
 Keep failed jobs pending and expose configuration/save errors in invoice_errors;
 do not turn them into calendar-validation comments or silently reset history.
-For invoice results, lead with each created/recovered file path in `Invoices`
-and the remaining valid pending-job count. Keep routine success responses to
+For invoice results, lead with each created/recovered file path in `Invoices`,
+the combined total invoiced across customers, and the remaining valid pending-job
+count. Use the helper's invoice_total: the Decimal sum of finalized, individually
+rounded invoice totals, including reimbursements. Exclude skipped, pending, and
+failed invoices; do not calculate the summary ad hoc. Keep routine success responses to
 those results; omit delivery-status disclaimers unless asked about delivery.
 Always surface errors, validation warnings, transition notifications, and
 nonzero already_processed_count. Never change original invoice documents.
@@ -168,7 +184,8 @@ Keep personalized templates under Git-ignored Templates/private.
 Run offline tests after code or skill command changes. Use synthetic fixtures.
 Check both MCP configurations when changing public documentation endpoints.
 Check Git diffs for personal data and secrets before any commit.
-Work directly on `main`; commit and push completed changes to `origin/main`.
+Work directly on `main`. Keep changes local for review; batch commits and pushes
+only when explicitly requested by the user.
 Never force-push or rewrite published history. Do not create a GitHub remote
 without a user request.
 

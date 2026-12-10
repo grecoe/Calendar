@@ -84,7 +84,7 @@ Location is a required nonempty
 `Location:` block inside the description for both job types, not Google's
 built-in Location field. It can span multiple address lines until the next
 recognized label. Description supports the same multiline behavior.
-For `JobCode: General`, `DPC`, or `Harvard`, also require a nonempty CustomerName and a CustomerAddress
+For `JobCode: General`, also require a nonempty CustomerName and a CustomerAddress
 label whose value may be blank, stored as customer_name and customer_address.
 A blank address is an empty string; a missing label is invalid.
 CustomerAddress supports multiple lines until the next recognized label and is
@@ -114,9 +114,12 @@ snapshots and never imports old snapshots automatically.
 
 The helper matches JobCode exactly to clients.json. All supplied entries use
 InvoiceMode: period, selecting the new synthetic templates under Templates.
-BU/MCDHH use configured institutional recipients; DPC/Harvard/General use
-CustomerName/CustomerAddress. Named codes must have a consistent recipient;
-General groups separately by customer to avoid mixing unrelated companies.
+BU/MCDHH/DPC/Harvard use configured institutional recipients, including the
+partial address blocks from the original examples without personal contacts.
+Their events do not need CustomerName/CustomerAddress. General requires these
+fields and groups separately by customer to avoid mixing unrelated companies.
+Additional named codes explicitly using event recipients must have consistent
+billing details across included jobs.
 
 Generate one invoice per code over the **requested date span**, which may
 cross months. Only unprocessed events overlapping the span are included.
@@ -125,10 +128,16 @@ already_processed/already_processed_count; report them as skipped, never rebill
 them. Do not infer completion from an event's absence in the export.
 
 Files use `Invoices/[JobCode]_[MMDDYYYY start]_[MMDDYYYY end].docx`;
-General adds an opaque recipient suffix. The invoice date is the span's final
-included date. Invoice number is [ENTER INVOICE NUMBER] for manual entry in
-Word. Recommend explicit start/end dates for reproducible billing. Assignment
-dates/times use the calendar's own zone; filtering boundaries use the selected
+General instead uses `Invoices/General_[client initials]_[MMDDYYYY invoice date].docx`,
+with one date and uppercase initials from CustomerName, not an opaque recipient hash.
+The full span remains inside the document. An initials/date collision is an
+invoice_conflict, never a reason to overwrite or invent a suffix.
+The invoice date is the span's final
+included date. Invoice number and invoice description are [ENTER INVOICE NUMBER]
+and [ENTER INVOICE DESCRIPTION] in the intro table for manual entry in Word.
+Do not infer the invoice-level description from calendar job descriptions.
+Recommend explicit start/end dates for reproducible billing. Assignment
+dates use the calendar's own zone, with no printed Time column; filtering boundaries use the selected
 zone. Hours are explicit, not inferred from scheduled duration.
 
 For mixed work, bill Hours minus OnSiteHours at RemoteRate and OnSiteHours at OnSiteRate.
@@ -138,6 +147,11 @@ BU/Harvard allowances are unconfirmed: positive miles require configuration,
 never a silent zero. Keep rate assumptions in clients.json and the event
 format guide; do not infer rates from job text. Decimal arithmetic rounds only
 the final combined total to cents, half up.
+The bottom table shows total remote and/or onsite hours at the current
+configured rates, with each type's service subtotal. Mixed invoices have two
+hours-at-rate rows; single-type invoices have one.
+Keep Miles, Mileage, and Travel on separate lines within reimbursement cells.
+Preserve template line breaks as well as inserted multiline values.
 
 An invalid billable job blocks its code's invoice; an unidentified billable
 code, partial read, or discovery --query prevents safe consolidation.
@@ -147,7 +161,7 @@ retrying the same span/configuration. Saved group membership prevents duplicate
 billing through a different span. Existing files and completed records are
 never overwritten; late jobs with an existing filename require review.
 Do not delete files, reset IDs/completion flags, or invent suffixes to bypass
-a conflict. Editing an invoice number after successful completion is expected.
+a conflict. Entering the invoice number and description after successful completion is expected.
 
 Do not replace real issuer details in tracked files: the new templates contain
 deliberately fictional identities. Original source invoices and any personalized
@@ -158,18 +172,26 @@ JobId for filenames; do not use period templates for them.
 
 ## Report the result
 
-For invoice runs, lead with the actual local invoice files and the remaining
-valid pending-job count. A routine successful single-invoice response is:
+For invoice runs, lead with the actual local invoice files, total invoiced
+across customers, and remaining valid pending-job count. A routine successful
+single-invoice response is:
 
 ```text
 Created: Invoices\BU_12012026_12072026.docx
+Total invoiced: $172.00
 Remaining valid pending jobs: 0
 ```
 
 Use the actual `invoices` paths and statuses, never the example filename.
 Label a recovered file `Recovered:`, not `Created:`. For multiple invoices,
 give `invoice_count` and list every path with its created/recovered status.
-If none were finalized, say `Created: 0 invoices` and give `pending_job_count`.
+Always report `Total invoiced: $[invoice_total]` using the helper's top-level
+`invoice_total`, not ad hoc arithmetic. It sums the rounded totals of invoices
+created/recovered this run, including reimbursements, and excludes skipped,
+pending, and failed invoices. Each `invoices` entry also provides its own
+`invoice_total` as a two-decimal string.
+If none were finalized, say `Created: 0 invoices`, `Total invoiced: $0.00`,
+and give `pending_job_count`.
 Use `pending_jobs`, not `events`, as the remaining work queue; a pending job
 is not proof of a successful invoice.
 

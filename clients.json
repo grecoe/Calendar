@@ -14,7 +14,7 @@
     {
         "JobCode": "MCDHH",
         "JobName": "MCDHH Accounts Payable",
-        "CustomerAddress": "",
+        "CustomerAddress": "Boston, MA",
         "CustomerFromEvent": false,
         "InvoiceMode": "period",
         "RemoteRate": 79.00,
@@ -28,7 +28,8 @@
     {
         "JobCode": "DPC",
         "JobName": "Disability Policy Consortium",
-        "CustomerFromEvent": true,
+        "CustomerAddress": "Boston, MA",
+        "CustomerFromEvent": false,
         "InvoiceMode": "period",
         "RemoteRate": 79.00,
         "OnSiteRate": 84.00,
@@ -41,7 +42,8 @@
     {
         "JobCode": "Harvard",
         "JobName": "Harvard University",
-        "CustomerFromEvent": true,
+        "CustomerAddress": "University Disability Resources\nRichard A. and Susan F. Smith Campus Center, Suite 662",
+        "CustomerFromEvent": false,
         "InvoiceMode": "period",
         "RemoteRate": 115.00,
         "OnSiteRate": 120.00,

@@ -118,14 +118,8 @@ def _line(
             raise invoices.InvoiceError("clients_invalid", "TravelMilesPerHour must be greater than zero.")
         travel = miles / speed * invoices._number(client.get("TravelHourlyRate"), "TravelHourlyRate")
     start = scheduled_time(record["start"], zone)
-    end = scheduled_time(record["end"], zone)
-    time_label = "All day"
-    if "dateTime" in record["start"]:
-        end_label = end.strftime("%H:%M %Z") if start.date() == end.date() else end.strftime("%m/%d/%Y %H:%M %Z")
-        time_label = f"{start:%H:%M %Z} - {end_label}"
     return {
         "CalendarEventDate": start.strftime("%m/%d/%Y"),
-        "Time": time_label,
         "Description": record["job_description"],
         "Location": record["location"],
         "RequestId": record.get("request_id") or "",
@@ -142,7 +136,7 @@ def _line(
 def create_period_invoice(
     root: Path, records: list[dict[str, Any]], client: dict[str, Any],
     lower: datetime, upper: datetime, zone: ZoneInfo,
-) -> tuple[Path, bool]:
+) -> tuple[Path, bool, Decimal]:
     if not records or any(not is_valid_billable_job(record) or record["processed"] for record in records):
         raise invoices.InvoiceError("invoice_data_invalid", "Every included job must be valid and unprocessed.")
     if type(client.get("TravelEnabled")) is not bool or type(client.get("CustomerFromEvent")) is not bool:
@@ -163,21 +157,35 @@ def create_period_invoice(
             context.prec = 40
             lines = []
             totals = [Decimal(0)] * 4
+            onsite_hours = Decimal(0)
             for record in records:
                 line, amounts = _line(record, client, zone)
                 lines.append(line)
                 totals = [total + amount for total, amount in zip(totals, amounts)]
+                onsite_hours += Decimal(line["OnSiteHours"])
             hours, labor, mileage, travel = totals
+            rate_rows = []
+            for amount, key, kind in (
+                (hours - onsite_hours, "RemoteRate", "remote"),
+                (onsite_hours, "OnSiteRate", "onsite"),
+            ):
+                if amount or (not hours and any(record["job_type"] == kind for record in records)):
+                    rate = invoices._number(client.get(key), key)
+                    rate_rows.append({
+                        "RateType": kind,
+                        "RateHours": format(amount.normalize(), "f"),
+                        "HourlyRate": invoices._money(rate),
+                        "RateTotal": invoices._money(amount * rate),
+                    })
             total = (labor + mileage + travel).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             values = {
                 "InvoiceNumber": "[ENTER INVOICE NUMBER]",
+                "InvoiceDescription": "[ENTER INVOICE DESCRIPTION]",
                 "InvoiceDate": period_end.strftime("%m/%d/%Y"),
                 "CustomerName": customer,
                 "CustomerAddress": address,
                 "PeriodStart": period_start.strftime("%m/%d/%Y"),
                 "PeriodEnd": period_end.strftime("%m/%d/%Y"),
-                "HoursTotal": format(hours.normalize(), "f"),
-                "LaborTotal": invoices._money(labor),
                 "MileageTotal": invoices._money(mileage),
                 "TravelTotal": invoices._money(travel),
                 "InvoiceTotal": invoices._money(total),
@@ -185,12 +193,18 @@ def create_period_invoice(
     except DecimalException as error:
         raise invoices.InvoiceError("invoice_data_invalid", "The billing amounts exceed supported decimal precision.") from error
     code = invoices._filename_component(records[0]["job_code"])
-    suffix = ""
     if code == "General":
-        suffix = "_" + hashlib.sha256(json.dumps([customer, address]).encode("utf-8")).hexdigest()[:20]
-    filename = f"{code}{suffix}_{period_start:%m%d%Y}_{period_end:%m%d%Y}.docx"
+        words = ["".join(character for character in word if character.isalnum()) for word in customer.split()]
+        initials = "".join(word[0].upper() for word in words if word)
+        if not initials:
+            raise invoices.InvoiceError(
+                "invoice_filename_invalid", "CustomerName needs at least one letter or number to form invoice initials.",
+            )
+        filename = f"{code}_{initials}_{period_end:%m%d%Y}.docx"
+    else:
+        filename = f"{code}_{period_start:%m%d%Y}_{period_end:%m%d%Y}.docx"
     if len(filename.encode("utf-8")) > 240:
-        raise invoices.InvoiceError("invoice_filename_invalid", "The invoice filename is too long; shorten JobCode.")
+        raise invoices.InvoiceError("invoice_filename_invalid", "The invoice filename is too long; shorten JobCode or CustomerName.")
     members = [member_id(record) for record in records]
     identity = ("period-v1", json.dumps(
         [records[0]["calendar_id"], code, period_start.isoformat(), period_end.isoformat(), sorted(members)],
@@ -198,7 +212,7 @@ def create_period_invoice(
     ))
     payload = invoices._render(
         invoices.template_path(root, client), values, identity, lines=lines,
-        require_request=code == "MCDHH", members=members,
+        require_request=code == "MCDHH", members=members, rates=rate_rows,
     )
     legacy_markers = {
         ("calendar-invoice-v1:" + hashlib.sha256(json.dumps(
@@ -207,7 +221,8 @@ def create_period_invoice(
         for record in records
     }
     _check_uncommitted_overlap(root / "Invoices", root / "Invoices" / filename, members, legacy_markers)
-    return invoices.publish_invoice(root, filename, payload)
+    path, recovered = invoices.publish_invoice(root, filename, payload)
+    return path, recovered, total
 
 
 def process_period_groups(
@@ -252,7 +267,7 @@ def process_period_groups(
                     "A billable job in this date span is invalid or has no JobCode. "
                     "Correct the event and export again; this invoice was not created.",
                 )
-            path, recovered = create_period_invoice(root, jobs, clients[code], lower, upper, zone)
+            path, recovered, total = create_period_invoice(root, jobs, clients[code], lower, upper, zone)
         except invoices.InvoiceError as error:
             errors.append({"job_code": code, "code": error.code, "message": str(error)})
             continue
@@ -263,5 +278,6 @@ def process_period_groups(
             "calendar_id": jobs[0]["calendar_id"], "job_code": code,
             "event_ids": [record["event_id"] for record in jobs], "job_count": len(jobs),
             "invoice_file": relative, "status": "recovered" if recovered else "created",
+            "invoice_total": format(total, ".2f"),
         })
     return saved, errors, already

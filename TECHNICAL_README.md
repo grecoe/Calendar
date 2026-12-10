@@ -123,8 +123,8 @@ Description: Provide remote setup assistance.
 | `Mileage:` | Finite, nonnegative number for onsite jobs; optional and ignored for remote jobs |
 | `OnSiteHours:` | Optional onsite portion of Hours; use onsite type for mixed work; must be between zero and Hours |
 | `Description:` | Nonempty job summary; can continue across multiple lines until the next recognized label |
-| `CustomerName:` | Required nonempty customer/company name for General, DPC, and Harvard |
-| `CustomerAddress:` | Required label for General, DPC, and Harvard; may be blank or a multiline billing address, separate from Location |
+| `CustomerName:` | Required nonempty customer/company name for General |
+| `CustomerAddress:` | Required label for General; may be blank or a multiline billing address, separate from Location |
 
 Labels are case-insensitive, and surrounding whitespace is trimmed. Empty or
 whitespace-only required values and duplicate labels are invalid, except
@@ -143,7 +143,7 @@ the calendar's UID/recurring-occurrence identity. It stays a string, including
 leading zeros, and does not replace the event's stable tracking identity.
 With invoicing enabled, JobCode must exactly match an entry in `clients.json`.
 Its JobName, rates, mileage allowance, and Template determine the invoice.
-General, DPC, and Harvard use the event's CustomerName instead. Their CustomerAddress
+General uses the event's CustomerName instead. Its CustomerAddress
 continues until the next recognized label. Use `JobCode: General`, not
 `JobId: General`; JobId remains an optional individual job reference.
 MCDHH instead requires RequestId, independently of any optional JobId.
@@ -219,11 +219,18 @@ uv run --locked --offline python -m Scripts.calendar_reader read --start 2026-12
 All supplied clients use consolidated period billing. Files go to private,
 Git-ignored `Invoices/[JobCode]_[MMDDYYYY start]_[MMDDYYYY end].docx`.
 For example, BU jobs in this span share `Invoices/BU_12012026_12072026.docx`.
-General additionally separates customers with an opaque recipient suffix.
+General uses `Invoices/General_[client initials]_[MMDDYYYY invoice date].docx`,
+with one date and initials from CustomerName, for example
+`General_ECS_12072026.docx`. Customers are still grouped separately by their
+full billing details. Matching initials/date filenames cause invoice_conflict,
+never automatic overwriting; the full billing span remains inside the document.
 Only unprocessed jobs overlapping the requested span are included, even when
 the span crosses months. Cached jobs outside it stay pending. Already processed
 overlaps are reported and skipped. No automatic schedule or delivery is involved.
-Invoice date is the final included day; invoice number is left for manual entry.
+Invoice date is the final included day. Invoice number and invoice-level
+description are left as `[ENTER INVOICE NUMBER]` and
+`[ENTER INVOICE DESCRIPTION]` in the intro table for manual entry in Word,
+independently of calendar job descriptions.
 
 ### Command reference
 
@@ -349,6 +356,7 @@ jobs as retries, regardless of date.
 | `pending_job_count`, `pending_jobs` | Valid billable jobs still unprocessed, including failed invoice attempts |
 | `invoices_requested` | Whether --create-invoices was supplied |
 | `invoice_count`, `invoices` | Invoices finalized this run, with paths, included event_ids/job_count, and created/recovered status |
+| `invoice_total` | Two-decimal string summing finalized invoice totals across customers, including reimbursements; excludes skipped/failed invoices. Each invoices entry also has its own invoice_total. |
 | `already_processed_count`, `already_processed` | Previously invoiced overlapping jobs, reported but not rebilled |
 | `invoice_errors` | Client lookup, template, billing-data, filename, or save failures |
 | `notifications` | Newly billable jobs, corrected jobs, and validation problems |
@@ -362,12 +370,17 @@ Client names, rates, and Template paths are in `clients.json`. The file has no
 
 The new templates share `Templates/BaseTemplateNew.docx`; clients.json selects
 BU, MCDHH, DPC, Harvard, or General variants. MCDHH alone has a Request ID column.
-The invoice header uses configured recipients for BU/MCDHH, event billing
-recipients for DPC/Harvard/General, and fictional issuer details for privacy.
+The invoice header uses configured recipients for BU/MCDHH/DPC/Harvard, event billing
+recipients for General, and fictional issuer details for privacy. Configured
+recipient addresses replicate the partial blocks from the original invoices,
+omitting Harvard's named personal contact.
 Keep real issuer details in Git-ignored private template copies.
 Windows and macOS Template path separators are accepted.
 Mixed remote/onsite hours use the two configured rates; mileage and travel
-reimbursements are shown separately. Decimal arithmetic rounds only the
+reimbursements are shown separately. The job table records dates only, with
+no Time column. The bottom table shows total hours at the current rate for
+remote and onsite work separately: two rows when mixed, one otherwise.
+Decimal arithmetic rounds only the
 final group total to cents, half up. See the authoritative
 [per-code event format and rate assumptions](Templates/CalendarEventFormat.md).
 

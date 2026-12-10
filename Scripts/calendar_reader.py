@@ -4,6 +4,7 @@ import argparse
 from collections.abc import Iterator
 import contextlib
 from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal, localcontext
 import errno
 import hashlib
 import json
@@ -529,7 +530,7 @@ def update_tracker(result: dict[str, Any], *, create_invoices: bool = False) -> 
                         identity = (pending["calendar_id"], pending["event_id"])
                         try:
                             event_date = stored_date(pending["start"], zone).astimezone(zone).date()
-                            path, recovered = invoices.create_invoice(ROOT, pending, clients, event_date)
+                            path, recovered, total = invoices.create_invoice(ROOT, pending, clients, event_date)
                         except invoices.InvoiceError as error:
                             invoice_errors.append({
                                 "calendar_id": identity[0], "event_id": identity[1],
@@ -550,6 +551,7 @@ def update_tracker(result: dict[str, Any], *, create_invoices: bool = False) -> 
                             "calendar_id": identity[0], "event_id": identity[1],
                             "invoice_file": records[identity]["invoice_file"],
                             "status": "recovered" if recovered else "created",
+                            "invoice_total": format(total, ".2f"),
                         })
                 pending_jobs = [
                     record.copy() for record in records.values()
@@ -574,6 +576,9 @@ def update_tracker(result: dict[str, Any], *, create_invoices: bool = False) -> 
             "space and read/write permission for CalendarData, then retry. No successful "
             "tracking update is being reported.",
         ) from error
+    with localcontext() as context:
+        context.prec = 40 + len(str(len(saved_invoices)))
+        invoice_total = sum((Decimal(invoice["invoice_total"]) for invoice in saved_invoices), Decimal(0))
     return {
         **result,
         "status": "partial" if invoice_errors else result["status"],
@@ -585,6 +590,7 @@ def update_tracker(result: dict[str, Any], *, create_invoices: bool = False) -> 
         "notifications": notifications,
         "invoices_requested": create_invoices,
         "invoice_count": len(saved_invoices),
+        "invoice_total": format(invoice_total, ".2f"),
         "invoices": saved_invoices,
         "invoice_errors": invoice_errors,
         "already_processed": already_processed,

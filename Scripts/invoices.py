@@ -92,7 +92,14 @@ def _filename_component(value: Any) -> str:
 
 def _replace_paragraph(paragraph: ET.Element, values: dict[str, str]) -> set[str]:
     texts = paragraph.findall(".//w:t", NS)
-    source = "".join(node.text or "" for node in texts)
+    line_breaks = {
+        node for node in paragraph.findall(".//w:br", NS)
+        if node.get(f"{{{W}}}type", "textWrapping") == "textWrapping"
+    }
+    source = "".join(
+        "\n" if node in line_breaks else node.text or ""
+        for node in paragraph.iter() if node.tag == f"{{{W}}}t" or node in line_breaks
+    )
     if "{{" not in source and "}}" not in source:
         return set()
     used = set()
@@ -111,6 +118,10 @@ def _replace_paragraph(paragraph: ET.Element, values: dict[str, str]) -> set[str
     if "{{" in remaining or "}}" in remaining:
         raise InvoiceError("invoice_template_invalid", "The template contains an incomplete placeholder.")
     rendered = TOKEN.sub(replacement, source)
+    for node in paragraph.iter():
+        for child in list(node):
+            if child in line_breaks:
+                node.remove(child)
     first = texts[0]
     parent = next(node for node in paragraph.iter() if first in list(node))
     position = list(parent).index(first)
@@ -128,12 +139,57 @@ def _replace_paragraph(paragraph: ET.Element, values: dict[str, str]) -> set[str
     return used
 
 
+def _row_prototype(document: ET.Element, marker: str) -> tuple[ET.Element, ET.Element]:
+    prototypes = [
+        (table, row)
+        for table in document.findall(".//w:tbl", NS)
+        for row in table.findall("w:tr", NS)
+        if any(
+            match.group(1).strip() == marker
+            for paragraph in row.findall(".//w:p", NS)
+            for match in TOKEN.finditer("".join(
+                node.text or "" for node in paragraph.findall(".//w:t", NS)
+            ))
+        )
+    ]
+    if len(prototypes) != 1:
+        raise InvoiceError(
+            "invoice_template_invalid", f"Period templates require exactly one repeating {marker} row.",
+        )
+    return prototypes[0]
+
+
+def _repeat_rows(
+    prototype: tuple[ET.Element, ET.Element], rows: list[dict[str, str]],
+    values: dict[str, str], required: set[str],
+) -> tuple[set[str], set[ET.Element]]:
+    table, source = prototype
+    position = list(table).index(source)
+    used = set()
+    rendered = set()
+    for offset, line in enumerate(rows):
+        row = deepcopy(source)
+        line_used = set()
+        for paragraph in row.findall(".//w:p", NS):
+            line_used.update(_replace_paragraph(paragraph, {**values, **line}))
+            rendered.add(paragraph)
+        if not required.issubset(line_used):
+            raise InvoiceError(
+                "invoice_template_invalid", "A repeating row is missing documented invoice placeholders.",
+            )
+        used.update(line_used)
+        table.insert(position + offset, row)
+    table.remove(source)
+    return used, rendered
+
+
 def _render(
     template: Path, values: dict[str, str], identity: tuple[str, str],
     *, require_customer: bool = False,
     lines: list[dict[str, str]] | None = None,
     require_request: bool = False,
     members: list[str] | None = None,
+    rates: list[dict[str, str]] | None = None,
 ) -> bytes:
     try:
         with ZipFile(template) as package:
@@ -147,43 +203,28 @@ def _render(
             used = set()
             rendered_paragraphs: set[ET.Element] = set()
             if lines is not None:
-                prototypes = [
-                    (table, row)
-                    for table in document.findall(".//w:tbl", NS)
-                    for row in table.findall("w:tr", NS)
-                    if any(
-                        match.group(1).strip() == "LineTotal"
-                        for paragraph in row.findall(".//w:p", NS)
-                        for match in TOKEN.finditer("".join(
-                            node.text or "" for node in paragraph.findall(".//w:t", NS)
-                        ))
-                    )
-                ]
-                if len(prototypes) != 1 or not lines:
+                if not lines or not rates:
                     raise InvoiceError(
-                        "invoice_template_invalid", "Period templates require exactly one repeating LineTotal row.",
+                        "invoice_template_invalid", "Period invoices require jobs and an hours-at-rate summary.",
                     )
-                table, prototype = prototypes[0]
-                position = list(table).index(prototype)
+                # Locate both rows before inserting event text that may contain literal tokens.
+                line_prototype = _row_prototype(document, "LineTotal")
+                rate_prototype = _row_prototype(document, "RateTotal")
+                if line_prototype[1] is rate_prototype[1]:
+                    raise InvoiceError("invoice_template_invalid", "Jobs and rate totals require separate repeating rows.")
                 required_line = {
-                    "CalendarEventDate", "Time", "Description", "Location", "BillableHours",
+                    "CalendarEventDate", "Description", "Location", "BillableHours",
                     "OnSiteHours", "BillingRate", "Mileage", "MileageAmount", "TravelAmount", "LineTotal",
                 }
                 if require_request:
                     required_line.add("RequestId")
-                for offset, line in enumerate(lines):
-                    row = deepcopy(prototype)
-                    line_used = set()
-                    for paragraph in row.findall(".//w:p", NS):
-                        line_used.update(_replace_paragraph(paragraph, {**values, **line}))
-                        rendered_paragraphs.add(paragraph)
-                    if not required_line.issubset(line_used):
-                        raise InvoiceError(
-                            "invoice_template_invalid", "The repeating row is missing documented job placeholders.",
-                        )
-                    used.update(line_used)
-                    table.insert(position + offset, row)
-                table.remove(prototype)
+                for prototype, rows, fields in (
+                    (line_prototype, lines, required_line),
+                    (rate_prototype, rates, {"RateType", "RateHours", "HourlyRate", "RateTotal"}),
+                ):
+                    row_used, row_paragraphs = _repeat_rows(prototype, rows, values, fields)
+                    used.update(row_used)
+                    rendered_paragraphs.update(row_paragraphs)
             paragraphs = (
                 document.findall(".//w:p", NS) if lines is not None
                 else document.findall(".//w:tbl/w:tr/w:tc/w:p", NS)
@@ -193,8 +234,8 @@ def _render(
                     continue
                 used.update(_replace_paragraph(paragraph, values))
             required = (
-                {"InvoiceNumber", "InvoiceDate", "CustomerName", "CustomerAddress",
-                 "PeriodStart", "PeriodEnd", "InvoiceTotal", "HoursTotal", "LaborTotal",
+                {"InvoiceNumber", "InvoiceDescription", "InvoiceDate", "CustomerName", "CustomerAddress",
+                 "PeriodStart", "PeriodEnd", "InvoiceTotal",
                  "MileageTotal", "TravelTotal"}
                 if lines is not None else REQUIRED_FIELDS
             )
@@ -242,8 +283,8 @@ def _render(
 
 def create_invoice(
     root: Path, record: dict[str, Any], clients: dict[str, dict[str, Any]], event_date: date,
-) -> tuple[Path, bool]:
-    """Save a verified invoice without overwriting; return its path and recovery flag."""
+) -> tuple[Path, bool, Decimal]:
+    """Save a verified invoice; return its path, recovery flag, and rounded total."""
     if not is_valid_billable_job(record):
         raise InvoiceError("invoice_data_invalid", "The job must pass calendar validation before invoicing.")
     client = clients.get(record["job_code"])
@@ -292,7 +333,8 @@ def create_invoice(
         template, values, (record["calendar_id"], record["event_id"]),
         require_customer=is_general,
     )
-    return publish_invoice(root, filename, payload)
+    path, recovered = publish_invoice(root, filename, payload)
+    return path, recovered, total
 
 
 def template_path(root: Path, client: dict[str, Any]) -> Path:

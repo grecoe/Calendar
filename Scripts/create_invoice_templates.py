@@ -57,10 +57,14 @@ def table(parent: ET.Element, rows: list[list[str]], widths: list[int], *, heade
         element(properties, "cantSplit")
         if index == 0 and header:
             element(properties, "tblHeader")
-        for value, width in zip(values, widths):
+        for column, value in enumerate(values):
+            span = len(widths) - column if column == len(values) - 1 else 1
+            width = sum(widths[column:column + span])
             cell = element(row, "tc")
             properties = element(cell, "tcPr")
             element(properties, "tcW", w=str(width), type="dxa")
+            if span > 1:
+                element(properties, "gridSpan", val=str(span))
             if index == 0 and header:
                 element(properties, "shd", fill="E8EDF2")
             paragraph(cell, value, bold=index == 0 and header, size="17")
@@ -77,26 +81,28 @@ def template_document(*, request_id: bool) -> bytes:
     table(body, [
         ["Invoice number", "{{InvoiceNumber}}", "Invoice date", "{{InvoiceDate}}"],
         ["To", "{{CustomerName}}\n{{CustomerAddress}}", "Billing period", "{{PeriodStart}} - {{PeriodEnd}}"],
+        ["Invoice description", "{{InvoiceDescription}}"],
     ], [1300, 3900, 1300, 3900])
-    paragraph(body, "ASL/English interpreting assignments", bold=True)
-    headings = ["Date", "Time", "Assignment / location", "Hours", "Rate", "Reimbursements", "Amount"]
+    paragraph(body, "")
+    headings = ["Date", "Assignment / location", "Hours", "Rate", "Reimbursements", "Amount"]
     row = [
-        "{{CalendarEventDate}}", "{{Time}}", "{{Description}}\n{{Location}}",
+        "{{CalendarEventDate}}", "{{Description}}\n{{Location}}",
         "Total: {{BillableHours}}\nOnsite: {{OnSiteHours}}", "{{BillingRate}}",
         "Miles: {{Mileage}}\nMileage: {{MileageAmount}}\nTravel: {{TravelAmount}}", "{{LineTotal}}",
     ]
-    widths = [1050, 1300, 2650, 950, 1350, 1650, 1450]
+    widths = [1150, 3350, 1100, 1450, 1900, 1450]
     if request_id:
         headings.insert(0, "Request ID")
         row.insert(0, "{{RequestId}}")
-        widths = [1000, 1000, 1250, 2200, 850, 1250, 1500, 1350]
+        widths = [1000, 1150, 2650, 1000, 1400, 1750, 1450]
     table(body, [headings, row], widths, header=True)
     paragraph(body, "")
     table(body, [
-        ["Total hours", "{{HoursTotal}}", "Services", "{{LaborTotal}}"],
-        ["Mileage reimbursement", "{{MileageTotal}}", "Travel reimbursement", "{{TravelTotal}}"],
-        ["", "", "TOTAL DUE", "{{InvoiceTotal}}"],
-    ], [2400, 2400, 3200, 2400])
+        ["Total {{RateType}} hours: {{RateHours}} @ {{HourlyRate}}/hour", "{{RateTotal}}"],
+        ["Mileage reimbursement", "{{MileageTotal}}"],
+        ["Travel reimbursement", "{{TravelTotal}}"],
+        ["TOTAL DUE", "{{InvoiceTotal}}"],
+    ], [7600, 2800])
     paragraph(body, "Thank you.")
     section = element(body, "sectPr")
     element(section, "pgSz", w="12240", h="15840")

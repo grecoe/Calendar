@@ -10,13 +10,14 @@ job types are case-insensitive; **JobCode is case-sensitive**.
 | --- | --- | --- | --- |
 | `BU` | `BUTemplateNew.docx` | Configured Boston University recipient | None |
 | `MCDHH` | `MCDHHTemplateNew.docx` | Configured MCDHH Accounts Payable | `RequestId` |
-| `DPC` | `DPCTemplateNew.docx` | Event customer | `CustomerName`, `CustomerAddress` |
-| `Harvard` | `HarvardTemplateNew.docx` | Event customer | `CustomerName`, `CustomerAddress` |
+| `DPC` | `DPCTemplateNew.docx` | Configured Disability Policy Consortium recipient | None |
+| `Harvard` | `HarvardTemplateNew.docx` | Configured Harvard University recipient | None |
 | `General` | `GeneralTemplateNew.docx` | Event customer | `CustomerName`, `CustomerAddress` |
 
 `BaseTemplateNew.docx` is the common layout. The other new templates share it;
-MCDHH adds a Request ID column and a fictional vendor code. Original source
-invoices and older templates have not been changed.
+MCDHH adds a Request ID column and a fictional vendor code. Obsolete templates
+have been removed; only the current base and five client variants are retained.
+For 15 copy-and-paste test jobs, see [CalanderEventsExample.md](CalanderEventsExample.md).
 
 ## Fields shared by every job
 
@@ -35,10 +36,11 @@ invoices and older templates have not been changed.
 if supplied. The remaining `Hours - OnSiteHours` are remote hours. Do not list
 the same assignment as both a mixed event and separate remote/onsite events.
 
-The calendar supplies the service date and scheduled start/end times; the
-description does not need a date or time label. Times and dates printed for
-assignments use the export's calendar time zone, not an overridden filtering
-zone. All-day events print `All day`. Scheduled duration never supplies Hours.
+The calendar supplies the service date; the description does not need a date
+label. Invoices record work by day and have no Time column. Printed dates use
+the export's calendar time zone, not an overridden filtering zone. Scheduled
+start/end times still control discovery boundaries but are not printed or
+used to calculate Hours. All-day events also print only their service date.
 An event crossing the billing-span boundary is included once, with its full
 explicit Hours, not prorated or split.
 
@@ -47,13 +49,17 @@ vendor's request reference, not the calendar UID or an invoice number. It may
 repeat across assignments; each calendar occurrence has its own tracking ID.
 Other codes do not require a request ID or a JobId.
 
-For DPC, Harvard, and General, `CustomerName:` must be nonempty and the
+For General, `CustomerName:` must be nonempty and the
 `CustomerAddress:` label must be present. Its value may be explicitly blank or
 multiline. This is the **billing** address, distinct from the job Location.
-Within DPC or Harvard, every included job must specify the same recipient
-name/address; a mismatch blocks that company's invoice rather than guessing.
 General additionally groups by recipient, so different customers never share
-an invoice.
+an invoice. BU, MCDHH, DPC, and Harvard use their configured billing recipients;
+their events do not need customer fields. MCDHH/DPC retain the examples'
+`Boston, MA` address. Harvard retains its department/building/suite block,
+omitting the named personal contact. These deliberately replicate the partial
+addresses supplied, rather than inventing missing postal details.
+For any additional named code explicitly configured with CustomerFromEvent,
+included jobs must agree on recipient name/address or its invoice is blocked.
 
 Location, Description, and CustomerAddress continue until the next recognized
 label. Use one instance of each label; duplicates are errors. Correct invalid
@@ -98,10 +104,6 @@ Hours: 3.5
 Mileage: 50
 Location: Example Conference Center
 Description: Evening interpreting assignment.
-CustomerName: Example Consortium
-CustomerAddress: 200 Example Avenue
-Suite 2
-Sampletown, MA 00000
 ```
 
 ### Harvard onsite
@@ -113,8 +115,6 @@ Hours: 11
 Mileage: 0
 Location: Example Campus
 Description: Conference interpreting.
-CustomerName: Example University
-CustomerAddress:
 ```
 
 ### General remote
@@ -168,6 +168,10 @@ Each line shows its service rates, total/onsite hours, mileage reimbursement,
 travel reimbursement, and combined amount. Decimal arithmetic adds all
 unrounded charges, then rounds **only the final invoice total** to cents,
 half up. Intermediate amounts can therefore display more than two decimals.
+The bottom table totals hours by type at the current configured rate, with
+each type's service subtotal: for example, `Total remote hours: 2 @ $79.00/hour`.
+A mixed invoice has separate remote and onsite rows; a single-type invoice
+has only its applicable row. Mileage, travel, and the final total follow.
 
 ## Billing date spans and overlap
 
@@ -185,12 +189,21 @@ that Google has no newer or omitted events; supply a fresh, full export.
 
 The configured `InvoiceMode: "period"` creates **one invoice per code in this
 span**, except General's necessary separation by recipient. The filename is
-`Invoices\[JobCode]_[MMDDYYYY start]_[MMDDYYYY end].docx`. General adds a stable
-opaque recipient suffix before the dates, not a customer's name.
+`Invoices\[JobCode]_[MMDDYYYY start]_[MMDDYYYY end].docx` for named clients.
+General uses `Invoices\General_[client initials]_[MMDDYYYY invoice date].docx`,
+with only one date. For example, Example Community Services produces
+`General_ECS_12102026.docx` for an invoice dated December 10, 2026.
+Initials use the first letter or number of each word in CustomerName,
+uppercased, ignoring punctuation. The full customer name and billing span
+remain inside the document. Different recipients with the same initials and
+invoice date cause `invoice_conflict`, never an overwrite or automatic suffix.
 
 The small heading table contains:
 
 - **Invoice number:** `[ENTER INVOICE NUMBER]`, to fill in manually in Word.
+- **Invoice description:** `[ENTER INVOICE DESCRIPTION]`, also entered manually
+  in Word for that invoice. This replaces the fixed sentence above the job table;
+  it is separate from individual calendar job Description fields.
 - **Invoice date:** the span's final included date, not the individual job date.
 - **To:** the configured institutional recipient or the event customer fields.
 - **Billing period:** the requested inclusive dates.
@@ -214,7 +227,7 @@ to recover the identical saved invoice. A different span containing events
 already present in an unreconciled file returns `invoice_conflict`.
 Late new jobs using an existing code/span filename likewise require review;
 do not reset processing flags, delete an invoice, or invent a suffix.
-After a successful run, manually editing the invoice number is expected and
+After a successful run, manually entering the invoice number and invoice description is expected and
 does not undo processed status.
 
 ## Maintaining templates safely
@@ -228,15 +241,19 @@ Private copies can live in Git-ignored `Templates\private`; point Template
 at the appropriate DOCX there.
 
 Preserve the placeholders when customizing the layout. Header/summary tokens
-are `{{InvoiceNumber}}`, `{{InvoiceDate}}`, `{{CustomerName}}`,
-`{{CustomerAddress}}`, `{{PeriodStart}}`, `{{PeriodEnd}}`, `{{HoursTotal}}`,
-`{{LaborTotal}}`, `{{MileageTotal}}`, `{{TravelTotal}}`, `{{InvoiceTotal}}`.
+are `{{InvoiceNumber}}`, `{{InvoiceDescription}}`, `{{InvoiceDate}}`, `{{CustomerName}}`,
+`{{CustomerAddress}}`, `{{PeriodStart}}`, `{{PeriodEnd}}`,
+`{{MileageTotal}}`, `{{TravelTotal}}`, `{{InvoiceTotal}}`.
 Exactly one table row must contain the line tokens `{{CalendarEventDate}}`,
-`{{Time}}`, `{{Description}}`, `{{Location}}`, `{{BillableHours}}`,
+`{{Description}}`, `{{Location}}`, `{{BillableHours}}`,
 `{{OnSiteHours}}`, `{{BillingRate}}`, `{{Mileage}}`, `{{MileageAmount}}`,
 `{{TravelAmount}}`, and `{{LineTotal}}`; MCDHH also needs `{{RequestId}}`.
 The helper repeats that row for each assignment. Word may split tokens across
 runs; the helper handles that. Placeholder expressions are never executed.
+The bottom table needs a separate repeating row containing `{{RateType}}`,
+`{{RateHours}}`, `{{HourlyRate}}`, and `{{RateTotal}}`. This expands to one
+or two hours-at-rate rows. Older private templates using Time, HoursTotal,
+or LaborTotal must be updated to the current layout before use.
 
 `python -m Scripts.create_invoice_templates` reproducibly rebuilds the six
 synthetic new templates only. It overwrites those generated files, so do not
