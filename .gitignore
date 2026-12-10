@@ -17,3 +17,9 @@ CalendarData/
 Invoices/
 Data/
 *.ics
+# Private source invoices; only synthetic *TemplateNew.docx files may be published.
+Templates/BU.docx
+Templates/DPC.docx
+Templates/Harvard.docx
+Templates/MCDHH.docx
+Templates/private/

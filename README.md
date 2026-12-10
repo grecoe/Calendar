@@ -12,7 +12,7 @@ For command-by-command examples with and without AI, see
 
 ## Usage
 
-> /read-google-calendar Read my calendar from 2026-12-01 through 2026-12-08 and create invoices for all valid pending jobs
+> /read-google-calendar Read my calendar from 2026-12-01 through 2026-12-08 and create consolidated invoices for unprocessed jobs in that span.
 
 ## What to install
 
@@ -198,8 +198,8 @@ Sampletown, MA 00000
 Description: Install and configure equipment.
 ```
 
-`JobId`, `JobCode`, `Location`, and `Description` must be nonempty strings; whitespace-only
-values are invalid. `JobId` is your job reference and is stored as `job_id`,
+`JobCode`, `Location`, and `Description` must be nonempty strings; whitespace-only
+values are invalid. `JobId` is optional; when supplied it is your job reference, stored as `job_id`,
 separate from the employer's `JobCode` and the calendar event's UID. It does
 not replace the event's stable tracking identity.
 `JobType` must be `remote` or `onsite`. Labels and job types are case-insensitive.
@@ -207,6 +207,9 @@ not replace the event's stable tracking identity.
 Every job requires finite, nonnegative `Hours`; zero and decimals are accepted.
 This explicit value is never calculated from the event's start/end times,
 because the calendar entry may only be a placeholder.
+For mixed work, use `JobType: onsite`, total `Hours`, and optional `OnSiteHours`
+between zero and Hours. Without OnSiteHours, onsite jobs bill all Hours onsite.
+MCDHH additionally requires a nonempty `RequestId`; other codes do not.
 
 Onsite jobs require finite, nonnegative numeric `Mileage`; zero and decimals
 are accepted. Remote mileage is not required and is ignored.
@@ -218,7 +221,7 @@ continue across subsequent lines until another recognized label. Plain text, esc
 lines, and common Google rich-text formatting are supported.
 
 For one-off customers, use `JobCode: General` (not `JobId: General`).
-Keep a unique job reference in `JobId` and add both customer fields:
+Optionally include a job reference in `JobId` and add both customer fields:
 
 ```text
 CustomerName: Example Company
@@ -227,11 +230,11 @@ Suite 2
 Sampletown, MA 00000
 ```
 
-Both labels are required for General jobs. `CustomerName` must be nonempty;
+Both labels are required for General, DPC, and Harvard jobs. `CustomerName` must be nonempty;
 `CustomerAddress:` may have a blank value. A supplied address continues
 until the next recognized label and is the customer's billing address, separate
 from the required job `Location`. They are stored as `customer_name` and
-`customer_address`. Other job codes do not require these fields.
+`customer_address`. BU and MCDHH use configured institutional recipients.
 
 Missing, invalid, or duplicate fields produce readable `comments` and keep the
 job out of `pending_jobs`. Correct the event in Google Calendar and **export
@@ -241,28 +244,39 @@ used when `--create-invoices` is supplied.
 
 ## Invoice templates and client rates
 
-`clients.json` holds `JobCode`, `JobName`, `RemoteRate`, `OnSiteRate`, and
-`MileageAllowance`, and `Template` for each client. `JobType` belongs to the individual calendar
-event, not the client; both remote and onsite rates are available.
+The detailed, per-code specification and copyable event examples are in
+[Templates/CalendarEventFormat.md](Templates/CalendarEventFormat.md).
+`clients.json` selects each client's template, recipient policy, rates, mileage,
+travel formula, and `InvoiceMode`. All supplied entries use `"period"`:
+one consolidated invoice per code over the requested date span, not one per job
+or necessarily one per calendar month.
 
 | Word template | Matching client JobCode |
 | --- | --- |
-| `Templates/BUTemplate.docx` | `BU` |
-| `Templates/MCTemplate.docx` | `MCDHH` |
-| `Templates/GeneralTemplate.docx` | `General` |
+| `Templates/BUTemplateNew.docx` | `BU` |
+| `Templates/MCDHHTemplateNew.docx` | `MCDHH` |
+| `Templates/DPCTemplateNew.docx` | `DPC` |
+| `Templates/HarvardTemplateNew.docx` | `Harvard` |
+| `Templates/GeneralTemplateNew.docx` | `General` |
 
 The `Template` value is a path under `Templates`; either Windows or macOS path
-separators work. Named-client templates use `{{ClientName}}`, filled from the matching
-`JobName` at generation time, and `{{JobId}}` for the job/referral reference.
-Match the event's `JobCode` exactly to a client entry; select the applicable rate
-using the event's `JobType`.
+separators work. `BaseTemplateNew.docx` is their shared layout, with fictional
+issuer details, an invoice-number/date/recipient table, a repeating assignment
+table, and reimbursement totals. MCDHH alone adds a Request ID column.
+The original source invoices are private and ignored, and remain unchanged.
+Replace fictional issuer details in private template copies before actual use.
 
-General has no configured `JobName`: its `ClientName` comes from the event's
-`CustomerName`. Its separate template has a Customer Information section at
-the top with `{{CustomerName}}` and `{{CustomerAddress}}`; both placeholders are
-required in General template tables. The initial General rates match MCDHH:
-$85/hour remote, $90/hour onsite, and $0.70/mile. They are separate configuration
-values, not a live link to MCDHH.
+BU and MCDHH use configured institutional recipients. DPC, Harvard, and General
+use event CustomerName/CustomerAddress. Named codes must have a consistent
+recipient across jobs; General additionally separates invoices by recipient.
+
+Remote/onsite hourly defaults are BU $86/$91, MCDHH and DPC $79/$84, and
+Harvard $115/$120. The base-plus-$5 assumption was explicitly requested:
+Harvard's supplied onsite $115 is treated as its base, not evidence of a
+remote rate. General retains independent $85/$90 defaults. DPC/MCDHH add
+$0.70 per onsite mile plus `miles / 50 * $39.50` travel reimbursement.
+BU/Harvard mileage is unconfirmed (`null`): positive mileage blocks invoicing
+until configured. These settings are editable, not externally verified rates.
 
 Create invoices directly from the workspace root:
 
@@ -270,57 +284,50 @@ Create invoices directly from the workspace root:
 uv run python -m Scripts.calendar_reader read --start 2026-12-01 --end 2026-12-07 --create-invoices
 ```
 
-Outputs are private, Git-ignored `Invoices/[JobCode]_[JobId]_[MMDDYYYY].docx`.
-The date is the calendar event's date in the calendar's own time zone, not the
-invoice creation date or an overridden filtering zone.
+Outputs are private, Git-ignored
+`Invoices/[JobCode]_[MMDDYYYY start]_[MMDDYYYY end].docx`; General adds an
+opaque recipient suffix. Spans may cross months. Invoice date is the span's
+last included date; invoice number stays `[ENTER INVOICE NUMBER]` for manual
+entry in Word. Assignment dates/times use the calendar's own time zone.
+Rates and reimbursements use Decimal; only the final combined total is
+rounded to cents, half up. Intermediate amounts retain their precision.
 
-| Template placeholder | Invoice value |
-| --- | --- |
-| `{{CalenderEventDate}}` | Event date as MM/DD/YYYY; the original placeholder spelling is retained |
-| `{{JobId}}` | Job/referral ID |
-| `{{ClientName}}` | Matching client's JobName, or event CustomerName for General |
-| `{{CustomerName}}` | General event's customer/company name |
-| `{{CustomerAddress}}` | General event's multiline customer billing address, separate from Location |
-| `{{Location}}` | Required multiline Location block |
-| `{{JobType}}` | Remote or OnSite |
-| `{{BillableHours}}` | Explicit Hours |
-| `{{BillingRate}}` | RemoteRate or OnSiteRate |
-| `{{Mileage}}` | Onsite mileage, or zero for remote jobs |
-| `{{MileageAllowance}}` | Matching client's mileage allowance |
-| `{{Total}}` | Hours * rate + mileage * allowance |
+Only unprocessed jobs overlapping the requested span enter period invoices.
+Already processed overlaps appear in `already_processed` and
+`already_processed_count`, never in a new invoice. Cached jobs outside the
+span remain pending. A code's invalid billable job blocks its invoice; a
+missing code, partial read, or discovery `--query` prevents safe consolidation.
+Failures appear in `invoice_errors` and return a partial, nonzero result.
+Only a verified file save marks the entire group's records processed together.
+All remaining valid pending jobs are still returned, regardless of date.
 
-The existing long JobType and Total expression-style placeholders are also
-supported as fixed tokens, never evaluated as code. Money uses decimal arithmetic;
-only the final total is rounded to cents, half up. Rates retain their configured
-precision. Word line breaks preserve multiline addresses.
-
-All valid pending jobs are attempted, including cached jobs outside the discovery
-range. Only a verified invoice save marks its record processed and sets
-processed_at/invoice_file. Failures appear in `invoice_errors`, leave the job
-unprocessed, and return a nonzero, partial result. Invalid job descriptions stay
-unqueued with validation comments; those alone do not make a read partial.
-Invoices are never sent or uploaded.
+Legacy clients without InvoiceMode, or explicitly using `"job"`, retain
+single-job templates/filenames, require JobId for filenames, and attempt all
+cached pending jobs. Previously completed invoices are never reset or rebilled.
 
 For a routine successful invoice run, the expected agent response identifies
 the local file and remaining work, for example:
 
 ```text
-Created: Invoices\BU_EXAMPLE-001_12082026.docx
+Created: Invoices\BU_12012026_12072026.docx
 Remaining valid pending jobs: 0
 ```
 
 Actual paths come from the helper. Recovered files are labeled `Recovered:`;
 multiple invoices include the total count and every created/recovered path.
 Zero invoices are reported explicitly. Errors, validation warnings, and
-transition notifications are always included when present. Routine success
+transition notifications and already-processed overlaps are always included when present. Routine success
 responses omit delivery-status disclaimers; read details are included for
 read-only runs or when requested.
 
 Existing invoices are never overwritten. An identical saved invoice with the
-same event identity can recover a failed tracker save without duplicating work.
+same group of event identities can recover a failed tracker save without duplicating work.
 A different file or another event using the same filename returns
 `invoice_conflict`; preserve it for review. Output uses atomic same-folder hard
 links; the output filesystem must support them, as local NTFS and APFS do.
+For period recovery, retry the same span and billing configuration. Saved group
+membership also detects conflicting retries using different spans. Late jobs
+with an existing code/span filename require review, never automatic overwrite.
 
 ## Persistent event tracker
 
@@ -336,6 +343,7 @@ and an `events` array.
 | `title`, `start`, `end` | Last checked title and scheduled times. All-day dates remain dates. |
 | `is_billable` | Case-insensitive `Billable:` title flag. The flag alone does not make the job valid. |
 | `job_id`, `job_code`, `job_type`, `location`, `hours`, `mileage`, `job_description` | Parsed job fields; location can be multiline. Missing or unparseable numeric fields are null. |
+| `request_id`, `onsite_hours` | MCDHH request reference and optional onsite portion of total hours. |
 | `comments` | Helper-managed validation errors, or an empty string when valid. Not a field for personal notes. |
 | `processed` | False for new records; true only after a verified invoice save when invoicing is enabled. |
 | `processed_at`, `invoice_file` | Completion timestamp and workspace-relative invoice path; initially null. |

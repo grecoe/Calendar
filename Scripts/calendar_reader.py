@@ -17,7 +17,7 @@ from icalendar import Calendar
 import recurring_ical_events
 
 from Scripts.job_details import is_valid_billable_job, job_validation_errors, parse_job_details
-from Scripts import invoices
+from Scripts import invoices, period_invoices
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -325,6 +325,7 @@ def read_events(
         "time_min_inclusive": lower.isoformat(),
         "time_max_exclusive": upper.isoformat(),
         "discovered_event_count": len(discovered),
+        "discovery_filtered": query is not None,
         "count": len(events),
         "events": list(events.values()),
         "recheck_errors": recheck_errors,
@@ -505,14 +506,26 @@ def update_tracker(result: dict[str, Any], *, create_invoices: bool = False) -> 
             ]
             saved_invoices = []
             invoice_errors = []
-            if create_invoices and pending_jobs:
+            already_processed = []
+            if create_invoices:
                 try:
                     clients = invoices.load_clients(ROOT)
                 except invoices.InvoiceError as error:
                     invoice_errors.append({"code": error.code, "message": str(error)})
                 else:
                     zone = ZoneInfo(result["calendar_time_zone"])
+                    try:
+                        saved_invoices, invoice_errors, already_processed = period_invoices.process_period_groups(
+                            ROOT, list(records.values()), clients, result, tracked_at,
+                        )
+                    except (ValueError, KeyError, TypeError) as error:
+                        raise CalendarError(
+                            "tracker_invalid", "An invoice has invalid stored scheduling data. "
+                            "Repair the tracker without discarding history.",
+                        ) from error
                     for pending in pending_jobs:
+                        if clients.get(pending["job_code"], {}).get("InvoiceMode") == "period":
+                            continue
                         identity = (pending["calendar_id"], pending["event_id"])
                         try:
                             event_date = stored_date(pending["start"], zone).astimezone(zone).date()
@@ -574,6 +587,8 @@ def update_tracker(result: dict[str, Any], *, create_invoices: bool = False) -> 
         "invoice_count": len(saved_invoices),
         "invoices": saved_invoices,
         "invoice_errors": invoice_errors,
+        "already_processed": already_processed,
+        "already_processed_count": len(already_processed),
     }
 
 
@@ -587,7 +602,10 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument("--calendar-id", help="Stable calendar label; default is the export's calendar name.")
     command.add_argument("--time-zone", help="IANA time zone; default is the export's zone, or UTC.")
     command.add_argument("--query", help="Optional case-insensitive title/description substring for discovery.")
-    command.add_argument("--create-invoices", action="store_true", help="Create DOCX invoices for all valid pending jobs.")
+    command.add_argument(
+        "--create-invoices", action="store_true",
+        help="Create invoices; period clients group unprocessed jobs in the requested date span by code.",
+    )
     return result
 
 

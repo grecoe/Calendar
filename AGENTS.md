@@ -30,6 +30,8 @@ APIs, OAuth, credential stores, or a Calendar MCP server.
   and tracker persistence.
 - `Scripts/job_details.py`: labeled job-field parsing and validation.
 - `Scripts/invoices.py`: client lookup, decimal billing, DOCX replacement, and safe invoice saves.
+- `Scripts/period_invoices.py`: date-span grouping, mixed-hour/travel billing, and overlap recovery.
+- `Scripts/create_invoice_templates.py`: reproducible synthetic templates; never reads source invoices.
 - `CalendarData/events.json`: private, gitignored persistent event and job tracker.
 - `Invoices/`: private, Git-ignored generated DOCX invoices.
 - `tests/`: offline tests with synthetic ICS exports, DOCX templates, and temporary trackers.
@@ -37,7 +39,9 @@ APIs, OAuth, credential stores, or a Calendar MCP server.
 - `.vscode/mcp.json`: equivalent public endpoints for VS Code.
 - `Data/`: private, Git-ignored ICS exports, optionally in personal subfolders.
 - `clients.json`: client names, rates, and Template paths keyed by JobCode.
-- `Templates/`: BUTemplate.docx for BU, MCTemplate.docx for MCDHH, and GeneralTemplate.docx for General.
+- `Templates/`: shared BaseTemplateNew.docx and BU/MCDHH/DPC/Harvard/General variants;
+  CalendarEventFormat.md owns the per-code description and billing specification.
+  Original BU.docx, DPC.docx, Harvard.docx, and MCDHH.docx are private and Git-ignored.
 - `README.md`: installation, calendar export steps, examples, and limitations.
 
 ## Code and prompt conventions
@@ -76,18 +80,23 @@ Validate the tracker before reading the export. Parse the file and expand the
 bounded discovery interval; refresh only new events and stored non-billable or
 invalid unprocessed events from this calendar, regardless of date. Do not add multi-calendar
 processing; reject a different calendar rather than mixing tracker records.
-Require labeled JobId, JobCode, JobType, Location, Hours, and Description in the event description.
+Require labeled JobCode, JobType, Location, Hours, and Description in the event description.
 Location is required for both job types and supports multiple address lines.
 Location and Description continue until the next recognized label.
-General jobs additionally require a nonempty CustomerName and a CustomerAddress
+General, DPC, and Harvard jobs additionally require a nonempty CustomerName and a CustomerAddress
 label whose value may be blank; store them as customer_name and customer_address.
 Use an empty string for an explicitly blank address, not None (missing label).
 CustomerAddress is multiline and distinct from the job Location.
-JobId must be a nonempty string, stored as `job_id`; do not derive it from the ICS UID.
+JobId is optional; when supplied it must be a nonempty string, stored as `job_id`.
+MCDHH requires nonempty RequestId, stored as `request_id`; other codes do not.
+Do not derive either reference from the ICS UID or a date.
 Hours must be finite, numeric, and nonnegative for both job types; zero and
 decimals are valid. Store it as `hours`, never derived from event start/end times.
 Onsite jobs also require finite, nonnegative numeric Mileage; remote mileage
-is ignored. Persist extracted fields and helper-managed validation `comments`.
+is ignored. Optional OnSiteHours is the onsite portion of total Hours, between
+zero and Hours. Use onsite type for mixed work; remote jobs cannot have nonzero
+OnSiteHours. Omitted OnSiteHours defaults to all Hours for onsite jobs.
+Persist extracted fields and helper-managed validation `comments`.
 Never refresh or reclassify a
 valid billable or processed record, including its read timestamp. Recheck
 this guard under the tracker lock before merging concurrent updates.
@@ -98,8 +107,11 @@ unprocessed records without job fields must pass validation before queuing.
 Read/classification preserves invoice-processing fields; only verified invoice
 completion may update them.
 Return every stored valid billable, unprocessed record in `pending_jobs` on every
-run, regardless of the discovery range. With `--create-invoices`, generate from
-this queue and return only remaining unprocessed jobs. Report recheck failures as a
+run, regardless of the discovery range. With `--create-invoices`, period clients generate from
+unprocessed jobs overlapping the requested date span, grouped by code, and
+return all remaining valid unprocessed jobs, even outside the span.
+Report processed overlaps separately without rebilling or changing them.
+Report recheck failures as a
 partial, nonzero-exit run; retain their stored records.
 Missing/canceled records produce explicit partial results and preserve history.
 Never infer cancellation from a missing result, reset a corrupt tracker, bypass
@@ -115,24 +127,41 @@ The CLI stays read-only with respect to invoicing unless `--create-invoices` is
 passed. The skill uses this flag by default unless the user asks for read-only
 or preview operation. Never run real-calendar invoice creation merely to test code.
 Match JobCode exactly to clients.json, use JobName and the configured Template,
-and choose the rate from the event's JobType. General has no JobName; use its
-event's CustomerName as ClientName and require CustomerName/CustomerAddress
-table placeholders in its template. Template paths must stay inside
+and choose the rate from the event's JobType. BU/MCDHH use configured institutional recipients. DPC/Harvard/General use
+event CustomerName/CustomerAddress. Named codes must have consistent recipients
+within a span; General additionally separates invoices by recipient.
+Template paths must stay inside
 Templates and work with Windows or macOS separators.
-Use Decimal arithmetic and round only the final total to cents, half up.
-Save as `Invoices/[JobCode]_[JobId]_[MMDDYYYY].docx` using the event's date in
-the calendar's own time zone, not the filtering zone or today's date.
+Use Decimal arithmetic and round only the final group total to cents, half up.
+All supplied clients use InvoiceMode: period. Save as
+`Invoices/[JobCode]_[MMDDYYYY start]_[MMDDYYYY end].docx`, with an opaque
+recipient suffix for General. Spans need not match months. Only unprocessed
+overlapping jobs are included; processed overlaps appear in already_processed.
+Print assignment dates/times in the calendar's own time zone. Use the span's
+last included date as InvoiceDate and leave [ENTER INVOICE NUMBER] for manual entry.
+Bill mixed remote/onsite hours at the two configured rates. DPC/MCDHH additionally
+earn mileage allowance plus miles/50*$39.50 travel reimbursement. Do not silently
+substitute zero for unconfirmed BU/Harvard mileage allowances.
+An invalid billable job blocks its code's group; unclassified billable jobs,
+partial reads, and discovery --query prevent consolidation.
+Legacy InvoiceMode: job (the default if omitted) retains single-job behavior,
+including JobId filenames and cached retries outside the discovery span.
 Preserve multiline addresses as Word line breaks. Never evaluate template text.
 Use the tracker lock during generation and completion. Publish a verified file
 without overwriting; only then set processed, processed_at, and invoice_file.
-Identical files bearing the same event identity can recover a failed tracker
-save. Different files or colliding event identities must report invoice_conflict.
+Identical files bearing the same group identities can recover a failed tracker
+save when retried with the original span/configuration. Group-membership manifests
+must block duplicate billing via a different span after a failed tracker save.
+Different files or colliding identities must report invoice_conflict.
 Keep failed jobs pending and expose configuration/save errors in invoice_errors;
 do not turn them into calendar-validation comments or silently reset history.
 For invoice results, lead with each created/recovered file path in `Invoices`
 and the remaining valid pending-job count. Keep routine success responses to
 those results; omit delivery-status disclaimers unless asked about delivery.
-Always surface errors, validation warnings, and transition notifications.
+Always surface errors, validation warnings, transition notifications, and
+nonzero already_processed_count. Never change original invoice documents.
+Synthetic new templates must contain no inherited personal details or metadata.
+Keep personalized templates under Git-ignored Templates/private.
 
 ## Validation and Git
 

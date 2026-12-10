@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import date
 from decimal import Decimal, DecimalException, ROUND_HALF_UP, localcontext
 import hashlib
@@ -11,7 +12,7 @@ import re
 import tempfile
 from typing import Any
 from xml.etree import ElementTree as ET
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile, ZipFile, ZipInfo
 
 from Scripts.job_details import is_valid_billable_job
 
@@ -54,6 +55,8 @@ def load_clients(root: Path) -> dict[str, dict[str, Any]]:
         code = client.get("JobCode") if isinstance(client, dict) else None
         if not isinstance(code, str) or not code.strip() or code in clients:
             raise InvoiceError("clients_invalid", "Each client needs a nonempty, unique JobCode.")
+        if client.get("InvoiceMode", "job") not in ("job", "period"):
+            raise InvoiceError("clients_invalid", "InvoiceMode must be job or period.")
         clients[code] = client
     return clients
 
@@ -96,7 +99,8 @@ def _replace_paragraph(paragraph: ET.Element, values: dict[str, str]) -> set[str
 
     def replacement(match: re.Match[str]) -> str:
         key = match.group(1).strip()
-        key = ALIASES.get(key, key)
+        if key not in values:
+            key = ALIASES.get(key, key)
         if key not in values:
             raise InvoiceError("invoice_template_invalid", "The template contains an unknown placeholder.")
         used.add(key)
@@ -127,6 +131,9 @@ def _replace_paragraph(paragraph: ET.Element, values: dict[str, str]) -> set[str
 def _render(
     template: Path, values: dict[str, str], identity: tuple[str, str],
     *, require_customer: bool = False,
+    lines: list[dict[str, str]] | None = None,
+    require_request: bool = False,
+    members: list[str] | None = None,
 ) -> bytes:
     try:
         with ZipFile(template) as package:
@@ -134,14 +141,67 @@ def _render(
                 raise InvoiceError("invoice_template_invalid", "The template has duplicate package parts.")
             if package.testzip() is not None:
                 raise InvoiceError("invoice_template_invalid", "The template DOCX archive is damaged.")
+            if members is not None and "customXml/calendar-invoice.xml" in package.namelist():
+                raise InvoiceError("invoice_template_invalid", "A template cannot contain an invoice completion manifest.")
             document = ET.fromstring(package.read("word/document.xml"))
             used = set()
-            for paragraph in document.findall(".//w:tbl/w:tr/w:tc/w:p", NS):
+            rendered_paragraphs: set[ET.Element] = set()
+            if lines is not None:
+                prototypes = [
+                    (table, row)
+                    for table in document.findall(".//w:tbl", NS)
+                    for row in table.findall("w:tr", NS)
+                    if any(
+                        match.group(1).strip() == "LineTotal"
+                        for paragraph in row.findall(".//w:p", NS)
+                        for match in TOKEN.finditer("".join(
+                            node.text or "" for node in paragraph.findall(".//w:t", NS)
+                        ))
+                    )
+                ]
+                if len(prototypes) != 1 or not lines:
+                    raise InvoiceError(
+                        "invoice_template_invalid", "Period templates require exactly one repeating LineTotal row.",
+                    )
+                table, prototype = prototypes[0]
+                position = list(table).index(prototype)
+                required_line = {
+                    "CalendarEventDate", "Time", "Description", "Location", "BillableHours",
+                    "OnSiteHours", "BillingRate", "Mileage", "MileageAmount", "TravelAmount", "LineTotal",
+                }
+                if require_request:
+                    required_line.add("RequestId")
+                for offset, line in enumerate(lines):
+                    row = deepcopy(prototype)
+                    line_used = set()
+                    for paragraph in row.findall(".//w:p", NS):
+                        line_used.update(_replace_paragraph(paragraph, {**values, **line}))
+                        rendered_paragraphs.add(paragraph)
+                    if not required_line.issubset(line_used):
+                        raise InvoiceError(
+                            "invoice_template_invalid", "The repeating row is missing documented job placeholders.",
+                        )
+                    used.update(line_used)
+                    table.insert(position + offset, row)
+                table.remove(prototype)
+            paragraphs = (
+                document.findall(".//w:p", NS) if lines is not None
+                else document.findall(".//w:tbl/w:tr/w:tc/w:p", NS)
+            )
+            for paragraph in paragraphs:
+                if paragraph in rendered_paragraphs:
+                    continue
                 used.update(_replace_paragraph(paragraph, values))
-            if not REQUIRED_FIELDS.issubset(used):
+            required = (
+                {"InvoiceNumber", "InvoiceDate", "CustomerName", "CustomerAddress",
+                 "PeriodStart", "PeriodEnd", "InvoiceTotal", "HoursTotal", "LaborTotal",
+                 "MileageTotal", "TravelTotal"}
+                if lines is not None else REQUIRED_FIELDS
+            )
+            if not required.issubset(used):
                 raise InvoiceError(
                     "invoice_template_invalid",
-                    "The billing table must contain all ten documented invoice placeholders.",
+                    "The template is missing documented invoice placeholders.",
                 )
             if require_customer and not {"CustomerName", "CustomerAddress"}.issubset(used):
                 raise InvoiceError(
@@ -158,6 +218,18 @@ def _render(
                     if entry.filename.endswith((".xml", ".rels")):
                         ET.fromstring(content)
                     invoice.writestr(entry, content)
+                if members is not None:
+                    manifest = ET.Element("calendar-invoice", version="1")
+                    for member in sorted(members):
+                        ET.SubElement(manifest, "member").text = member
+                    manifest_entry = ZipInfo("customXml/calendar-invoice.xml", (2000, 1, 1, 0, 0, 0))
+                    manifest_entry.create_system = 0
+                    manifest_entry.external_attr = 0o600 << 16
+                    invoice.writestr(
+                        # Fixed ZIP metadata keeps retries byte-identical.
+                        manifest_entry,
+                        ET.tostring(manifest, encoding="utf-8", xml_declaration=True),
+                    )
                 marker = hashlib.sha256(json.dumps(identity).encode("utf-8")).hexdigest()
                 invoice.comment = ("calendar-invoice-v1:" + marker).encode("ascii")
             return output.getvalue()
@@ -181,12 +253,7 @@ def create_invoice(
     for field in (("Template",) if is_general else ("JobName", "Template")):
         if not isinstance(client.get(field), str) or not client[field].strip():
             raise InvoiceError("clients_invalid", f"The matching client requires a nonempty {field}.")
-    try:
-        template = (root / client["Template"].replace("\\", os.sep).replace("/", os.sep)).resolve()
-    except (OSError, ValueError, RuntimeError) as error:
-        raise InvoiceError("invoice_template_invalid", "The configured template path cannot be resolved.") from error
-    if template.suffix.casefold() != ".docx" or not template.is_relative_to((root / "Templates").resolve()):
-        raise InvoiceError("invoice_template_invalid", "Template must select a DOCX inside Templates.")
+    template = template_path(root, client)
     rate_key = "OnSiteRate" if record["job_type"] == "onsite" else "RemoteRate"
     try:
         with localcontext() as context:
@@ -225,6 +292,24 @@ def create_invoice(
         template, values, (record["calendar_id"], record["event_id"]),
         require_customer=is_general,
     )
+    return publish_invoice(root, filename, payload)
+
+
+def template_path(root: Path, client: dict[str, Any]) -> Path:
+    value = client.get("Template")
+    if not isinstance(value, str) or not value.strip():
+        raise InvoiceError("clients_invalid", "The matching client requires a nonempty Template.")
+    try:
+        template = (root / value.replace("\\", os.sep).replace("/", os.sep)).resolve()
+    except (OSError, ValueError, RuntimeError) as error:
+        raise InvoiceError("invoice_template_invalid", "The configured template path cannot be resolved.") from error
+    if template.suffix.casefold() != ".docx" or not template.is_relative_to((root / "Templates").resolve()):
+        raise InvoiceError("invoice_template_invalid", "Template must select a DOCX inside Templates.")
+    return template
+
+
+def publish_invoice(root: Path, filename: str, payload: bytes) -> tuple[Path, bool]:
+    """Atomically publish verified bytes, or recover an identical existing invoice."""
     directory = root / "Invoices"
     destination = directory / filename
     try:
