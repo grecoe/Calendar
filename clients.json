@@ -53,8 +53,8 @@
         "JobCode": "General",
         "CustomerFromEvent": true,
         "InvoiceMode": "period",
-        "RemoteRate": 85.00,
-        "OnSiteRate": 90.00,
+        "RemoteRate": 79.00,
+        "OnSiteRate": 84.00,
         "MileageAllowance": 0.70,
         "TravelEnabled": false,
         "Template": "Templates\\GeneralTemplateNew.docx"

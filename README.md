@@ -273,7 +273,8 @@ recipient across jobs; General additionally separates invoices by recipient.
 Remote/onsite hourly defaults are BU $86/$91, MCDHH and DPC $79/$84, and
 Harvard $115/$120. The base-plus-$5 assumption was explicitly requested:
 Harvard's supplied onsite $115 is treated as its base, not evidence of a
-remote rate. General retains independent $85/$90 defaults. DPC/MCDHH add
+remote rate. General matches MCDHH's $79/$84 state hourly defaults, configured
+independently. DPC/MCDHH add
 $0.70 per onsite mile plus `miles / 50 * $39.50` travel reimbursement.
 BU/Harvard mileage is unconfirmed (`null`): positive mileage blocks invoicing
 until configured. These settings are editable, not externally verified rates.

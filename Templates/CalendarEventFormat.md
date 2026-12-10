@@ -140,14 +140,15 @@ calendar events.
 | MCDHH | $79 | $84 | $0.70 | Miles / 50 * $39.50 |
 | DPC | $79 | $84 | $0.70 | Miles / 50 * $39.50 |
 | Harvard | $115 | $120 | Unconfirmed (`null`) | Disabled |
-| General | $85 | $90 | $0.70 | Disabled |
+| General | $79 | $84 | $0.70 | Disabled |
 
 The supplied BU invoice explicitly shows $86 remote. DPC and MCDHH show a
 $79 base and a $5/hour onsite supplement. Harvard's example shows $115 for
 onsite work, not an observed remote rate. **At the user's direction**, every
 observed rate is treated as a base with $5 added onsite, including Harvard:
 its configured $115/$120 is an assumption, not the literal example's rate.
-General retains the previous independently configured $85/$90 defaults.
+General uses the same $79/$84 state hourly defaults as MCDHH. These remain
+separate editable configuration entries, not an automatic link between clients.
 These are editable billing assumptions, not an externally verified rate schedule.
 
 Positive BU/Harvard mileage blocks invoicing until MileageAllowance is
@@ -155,6 +156,13 @@ configured. Zero mileage is valid without an allowance. Do not substitute
 zero for unknown allowances. DPC/MCDHH onsite travel earns **both** mileage
 reimbursement and `Mileage / TravelMilesPerHour * TravelHourlyRate`. For mixed
 work, list that assignment's travel mileage once. Remote mileage is ignored.
+
+`TravelMilesPerHour` is the formula's assumed travel speed (50), not a measured
+speed or a separate charge. `TravelHourlyRate` is the billable travel-time
+rate ($39.50/hour), distinct from the interpreting rate. For 50 miles, the
+formula bills one hour of travel ($39.50) **plus** $35.00 mileage reimbursement.
+This additional travel-time charge is enabled only for DPC and MCDHH; matching
+General's interpreting rates does not enable travel-time reimbursement.
 
 Each line shows its service rates, total/onsite hours, mileage reimbursement,
 travel reimbursement, and combined amount. Decimal arithmetic adds all
